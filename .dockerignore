@@ -1,0 +1,15 @@
+.git/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.db
+data/cache/*.parquet
+data/cache/*.pkl
+output/*.csv
+output/*.xlsx
+frontend/node_modules/
+frontend/dist/
+.env
+.env.*
+Multi Engine Darvas*

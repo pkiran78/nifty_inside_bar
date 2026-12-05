@@ -1,0 +1,33 @@
+name: Daily Webapp Automation Trigger (Backup)
+
+on:
+  schedule:
+    # 03:55 UTC = 9:25 AM IST (Mon-Fri morning Open auto-buy, Max 3/day, Gap <= +2%)
+    - cron: "55 3 * * 1-5"
+    # 10:35 UTC = 4:05 PM IST (Mon-Fri EOD screener scan + conservative Target/SL exit check)
+    - cron: "35 10 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  trigger-railway-automation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger EOD Scan or Morning Auto-Buy on Railway FastAPI
+        env:
+          BACKEND_URL: ${{ secrets.RAILWAY_BACKEND_URL }}
+          APP_WRITE_KEY: ${{ secrets.APP_WRITE_KEY }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "RAILWAY_BACKEND_URL secret not configured; skipping."
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_SCHEDULE" = "55 3 * * 1-5" ]; then
+            curl -fsS -X POST "$BACKEND_URL/api/trades/auto-buy" \
+              -H "X-Write-Key: $APP_WRITE_KEY"
+          else
+            curl -fsS -X POST "$BACKEND_URL/api/scan/run" \
+              -H "Content-Type: application/json" \
+              -H "X-Write-Key: $APP_WRITE_KEY" \
+              -d '{"force": false, "period": "2y", "use_cache": false}'
+          fi

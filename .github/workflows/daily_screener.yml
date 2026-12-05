@@ -1,0 +1,29 @@
+name: Daily Nifty 500 Inside Bar Google Sheet Sync
+
+on:
+  schedule:
+    # 10:35 UTC = 4:05 PM IST (Monday to Friday, after NSE close)
+    - cron: "35 10 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  sync-screener:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run daily screener & sync to Google Sheet
+        env:
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python google_sheet_sync.py --mode gsheet --no-cache

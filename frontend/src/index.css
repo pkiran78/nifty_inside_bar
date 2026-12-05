@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html.dark body {
+    background-color: #09090b;
+    color: #f4f4f5;
+  }
+
+  html:not(.dark) body {
+    background-color: #fafafa;
+    color: #18181b;
+  }
+}
