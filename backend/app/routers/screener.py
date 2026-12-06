@@ -1,17 +1,22 @@
 """Screener REST API endpoints supporting 'inside_bar' and 'momentum' strategies."""
 
-from fastapi import APIRouter, Depends, Query
+from datetime import date, datetime, timezone
+import threading
+from typing import Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.auth import require_write_key
-from backend.app.database import get_db
+from backend.app.database import SessionLocal, get_db
 from backend.app.models import PaperTrade, ScanRun
 from backend.app.schemas import (
     BuySignalOut,
     LatestScreenerResponse,
     ScanRunOut,
     ScanRunRequest,
+    ScanStatusResponse,
     WatchlistItemOut,
 )
 from backend.app.services.portfolio_service import process_eod_exits, record_equity_snapshot
@@ -24,6 +29,66 @@ from backend.app.services.scanner_service import (
 )
 
 router = APIRouter(tags=["screener"])
+
+_SCAN_LOCK = threading.Lock()
+_SCAN_STATE: dict[str, object] = {
+    "running": False,
+    "status": "IDLE",
+    "started_at": None,
+    "finished_at": None,
+    "bar_date": None,
+    "error": None,
+}
+
+
+def _execute_scan_pipeline(db: Session, req: ScanRunRequest) -> ScanRun:
+    if req.strategy == "all":
+        scans = execute_all_scans(
+            db=db,
+            period=req.period,
+            use_cache=req.use_cache,
+            force=req.force,
+        )
+        primary_scan = scans["inside_bar"]
+    else:
+        primary_scan = execute_and_persist_scan(
+            db=db,
+            period=req.period,
+            use_cache=req.use_cache,
+            force=req.force,
+            strategy=req.strategy,
+        )
+
+    for acc in ("auto", "momentum", "manual"):
+        if acc != "manual":
+            process_eod_exits(db, account=acc)
+        record_equity_snapshot(
+            db,
+            snapshot_date=primary_scan.bar_date,
+            breadth_pct=primary_scan.breadth_pct,
+            account=acc,
+        )
+    return primary_scan
+
+
+def _background_scan_worker(req: ScanRunRequest) -> None:
+    db = SessionLocal()
+    try:
+        primary_scan = _execute_scan_pipeline(db, req)
+        with _SCAN_LOCK:
+            _SCAN_STATE["running"] = False
+            _SCAN_STATE["status"] = "COMPLETED"
+            _SCAN_STATE["finished_at"] = datetime.now(timezone.utc)
+            _SCAN_STATE["bar_date"] = primary_scan.bar_date
+            _SCAN_STATE["error"] = None
+    except Exception as exc:
+        with _SCAN_LOCK:
+            _SCAN_STATE["running"] = False
+            _SCAN_STATE["status"] = "FAILED"
+            _SCAN_STATE["finished_at"] = datetime.now(timezone.utc)
+            _SCAN_STATE["error"] = str(exc)
+    finally:
+        db.close()
 
 
 @router.get("/screener/latest", response_model=LatestScreenerResponse)
@@ -113,30 +178,34 @@ def trigger_scan_run(
     db: Session = Depends(get_db),
 ) -> ScanRunOut:
     req = payload or ScanRunRequest()
-    if req.strategy == "all":
-        scans = execute_all_scans(
-            db=db,
-            period=req.period,
-            use_cache=req.use_cache,
-            force=req.force,
-        )
-        primary_scan = scans["inside_bar"]
-    else:
-        primary_scan = execute_and_persist_scan(
-            db=db,
-            period=req.period,
-            use_cache=req.use_cache,
-            force=req.force,
-            strategy=req.strategy,
-        )
-
-    for acc in ("auto", "momentum", "manual"):
-        if acc != "manual":
-            process_eod_exits(db, account=acc)
-        record_equity_snapshot(
-            db,
-            snapshot_date=primary_scan.bar_date,
-            breadth_pct=primary_scan.breadth_pct,
-            account=acc,
-        )
+    primary_scan = _execute_scan_pipeline(db, req)
     return ScanRunOut.model_validate(primary_scan)
+
+
+@router.post("/scan/start", response_model=ScanStatusResponse, dependencies=[Depends(require_write_key)])
+def start_async_scan(
+    background_tasks: BackgroundTasks,
+    payload: ScanRunRequest | None = None,
+) -> ScanStatusResponse:
+    """Starts the EOD dual-strategy scan in the background so cloud proxies never time out."""
+    req = payload or ScanRunRequest()
+    with _SCAN_LOCK:
+        if not _SCAN_STATE["running"]:
+            _SCAN_STATE["running"] = True
+            _SCAN_STATE["status"] = "RUNNING"
+            _SCAN_STATE["started_at"] = datetime.now(timezone.utc)
+            _SCAN_STATE["finished_at"] = None
+            _SCAN_STATE["error"] = None
+            background_tasks.add_task(_background_scan_worker, req)
+        return ScanStatusResponse(**_SCAN_STATE)
+
+
+@router.get("/scan/status", response_model=ScanStatusResponse)
+def get_scan_status(db: Session = Depends(get_db)) -> ScanStatusResponse:
+    """Returns current/latest async scan job state."""
+    with _SCAN_LOCK:
+        state = dict(_SCAN_STATE)
+    if state["bar_date"] is None:
+        latest_dt: Optional[date] = db.scalar(select(ScanRun.bar_date).order_by(desc(ScanRun.bar_date)).limit(1))
+        state["bar_date"] = latest_dt
+    return ScanStatusResponse(**state)

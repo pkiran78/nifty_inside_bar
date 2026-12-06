@@ -123,7 +123,7 @@ def fetch_market_data(
     tickers: list[str],
     period: str = "2y",
     interval: str = "1d",
-    chunk_size: int = 50,
+    chunk_size: int = 100,
     use_cache: bool = True,
 ) -> pd.DataFrame:
     """Loads cached Parquet OHLCV data or downloads from yfinance in chunks."""

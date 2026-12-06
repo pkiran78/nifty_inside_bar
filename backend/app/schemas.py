@@ -111,9 +111,18 @@ class LatestScreenerResponse(BaseModel):
 
 class ScanRunRequest(BaseModel):
     force: bool = False
-    period: str = Field(default="2y", pattern="^(6mo|1y|2y|5y|10y)$")
+    period: str = Field(default="1y", pattern="^(6mo|1y|2y|5y|10y)$")
     use_cache: bool = False
     strategy: Literal["inside_bar", "momentum", "all"] = "all"
+
+
+class ScanStatusResponse(BaseModel):
+    running: bool
+    status: str
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    bar_date: Optional[date] = None
+    error: Optional[str] = None
 
 
 class ScanPipelineOut(BaseModel):

@@ -504,3 +504,55 @@ def test_v1_to_v2_migration_drops_legacy_tables(tmp_path, monkeypatch):
     with legacy_engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM paper_trades")).scalar() == 0
         assert conn.execute(text("SELECT COUNT(*) FROM scan_runs")).scalar() == 0
+
+
+def test_async_scan_start_and_root_endpoint(dual_env, monkeypatch):
+    TestingSession, client = dual_env
+
+    root = client.get("/")
+    assert root.status_code == 200
+    assert root.json()["status"] == "ok"
+
+    st0 = client.get("/api/scan/status")
+    assert st0.status_code == 200
+    assert st0.json()["running"] is False
+
+    # Stub pipeline execution cleanly to test background dispatch without network
+    called = {}
+
+    def _fake_pipeline(db, req):
+        called["period"] = req.period
+        scan = ScanRun(
+            strategy="inside_bar",
+            bar_date=date(2026, 12, 4),
+            breadth_pct=55.0,
+            above_sma50_count=275,
+            total_valid_count=500,
+            regime_status="BULLISH",
+            buy_count=0,
+            watchlist_count=0,
+        )
+        db.add(scan)
+        db.commit()
+        db.refresh(scan)
+        return scan
+
+    monkeypatch.setattr("backend.app.routers.screener._execute_scan_pipeline", _fake_pipeline)
+    monkeypatch.setattr("backend.app.routers.screener.SessionLocal", TestingSession)
+
+    unauth = client.post("/api/scan/start", json={"force": True, "period": "1y"})
+    assert unauth.status_code == 401
+
+    res = client.post(
+        "/api/scan/start",
+        json={"force": True, "period": "1y", "strategy": "all"},
+        headers={"X-Write-Key": "dual-secret"},
+    )
+    assert res.status_code == 200
+    assert called["period"] == "1y"
+
+    st1 = client.get("/api/scan/status")
+    assert st1.status_code == 200
+    assert st1.json()["running"] is False
+    assert st1.json()["status"] == "COMPLETED"
+    assert st1.json()["bar_date"] == "2026-12-04"

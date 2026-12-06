@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AuthRequiredError, fetchLatestScreener, triggerEodScan } from "../api/client";
+import { AuthRequiredError, fetchLatestScreener, fetchScanStatus, startAsyncEodScan } from "../api/client";
 import { BuySignalsTable } from "../components/BuySignalsTable";
 import { BuyTradeModal } from "../components/BuyTradeModal";
 import { RegimeBanner } from "../components/RegimeBanner";
@@ -55,7 +55,18 @@ export function ScreenerPage({
     setRefreshing(true);
     setError(null);
     try {
-      await triggerEodScan(true, false, "all");
+      let st = await startAsyncEodScan(true, false, "all");
+      const deadline = Date.now() + 5 * 60 * 1000;
+      while (st.running && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2500));
+        st = await fetchScanStatus();
+      }
+      if (st.running) {
+        throw new Error("Scan is still running in background; refresh page in a minute.");
+      }
+      if (st.status === "FAILED") {
+        throw new Error(st.error || "Background scan failed");
+      }
       await loadScreener();
     } catch (err) {
       if (err instanceof AuthRequiredError) {

@@ -12,6 +12,7 @@ import type {
   PortfolioConfig,
   ProcessEodExitsResponse,
   ScanRun,
+  ScanStatus,
   StrategyType,
   TradeAccountType,
   YearlyAnalyticsRow,
@@ -117,8 +118,23 @@ export function triggerEodScan(
 ): Promise<ScanRun> {
   return request<ScanRun>("/api/scan/run", {
     method: "POST",
-    body: JSON.stringify({ force, period: "2y", use_cache: useCache, strategy }),
+    body: JSON.stringify({ force, period: "1y", use_cache: useCache, strategy }),
   });
+}
+
+export function startAsyncEodScan(
+  force = true,
+  useCache = false,
+  strategy: StrategyType | "all" = "all"
+): Promise<ScanStatus> {
+  return request<ScanStatus>("/api/scan/start", {
+    method: "POST",
+    body: JSON.stringify({ force, period: "1y", use_cache: useCache, strategy }),
+  });
+}
+
+export function fetchScanStatus(): Promise<ScanStatus> {
+  return request<ScanStatus>("/api/scan/status");
 }
 
 export function fetchDashboard(account: AccountType = "auto"): Promise<DashboardSummary> {

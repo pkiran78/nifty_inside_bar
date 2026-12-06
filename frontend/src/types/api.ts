@@ -13,6 +13,15 @@ export interface ScanRun {
   error_message?: string | null;
 }
 
+export interface ScanStatus {
+  running: boolean;
+  status: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  bar_date?: string | null;
+  error?: string | null;
+}
+
 export interface BuySignal {
   id: number;
   rank: number;

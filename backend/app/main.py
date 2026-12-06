@@ -133,6 +133,11 @@ app.include_router(trades_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 
 
+@app.get("/", tags=["system"])
+def root_info() -> dict[str, str]:
+    return {"service": "nifty-inside-bar-api", "status": "ok", "health": "/api/health"}
+
+
 @app.get("/api/health", response_model=HealthResponse, tags=["system"])
 def health_check(db: Session = Depends(get_db)) -> HealthResponse:
     db.execute(text("SELECT 1"))

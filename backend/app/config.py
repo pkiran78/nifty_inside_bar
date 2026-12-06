@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     enable_scheduler: bool = True
     quote_cache_ttl_sec: int = 60
-    scan_period: str = "2y"
+    scan_period: str = "1y"
 
     def cors_origin_list(self) -> list[str]:
         origins = [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]

@@ -56,9 +56,23 @@ jobs:
             curl -fsS --max-time 90 -X POST "$BASE_URL/api/trades/auto-buy?account=momentum" \
               -H "X-Write-Key: $APP_WRITE_KEY"
           else
-            echo "Triggering EOD scan (both strategies) + auto-exits..."
-            curl -fsS --max-time 180 -X POST "$BASE_URL/api/scan/run" \
+            echo "Triggering async EOD scan (1y, both strategies) + auto-exits..."
+            curl -fsS --max-time 60 -X POST "$BASE_URL/api/scan/start" \
               -H "Content-Type: application/json" \
               -H "X-Write-Key: $APP_WRITE_KEY" \
-              -d '{"force": false, "period": "2y", "use_cache": false, "strategy": "all"}'
+              -d '{"force": false, "period": "1y", "use_cache": false, "strategy": "all"}'
+            echo ""
+            for j in $(seq 1 60); do
+              sleep 5
+              STATUS_JSON=$(curl -fsS --max-time 20 "$BASE_URL/api/scan/status")
+              echo "Poll $j: $STATUS_JSON"
+              if echo "$STATUS_JSON" | grep -q '"running":false'; then
+                if echo "$STATUS_JSON" | grep -q '"status":"FAILED"'; then
+                  echo "EOD scan failed!"
+                  exit 1
+                fi
+                echo "EOD scan completed."
+                break
+              fi
+            done
           fi
