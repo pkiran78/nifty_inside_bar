@@ -31,7 +31,7 @@ export function OpenPositionsTable({
               <th className="px-4 py-3 text-right">Qty &times; Buy</th>
               <th className="px-4 py-3 text-right">Live CMP</th>
               <th className="px-4 py-3 text-right">Unrealized P&amp;L</th>
-              <th className="px-4 py-3 text-right">Target / SL</th>
+              <th className="px-4 py-3 text-right">Target / Peak &amp; SL</th>
               <th className="px-4 py-3 text-center">Alert</th>
               <th className="px-4 py-3 text-right">Actions</th>
             </tr>
@@ -66,8 +66,23 @@ export function OpenPositionsTable({
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right text-xs tabular-nums">
-                    <div className="text-emerald-500">T: ₹{t.target_price.toFixed(2)}</div>
-                    <div className="text-rose-500">SL: ₹{t.sl_price.toFixed(2)}</div>
+                    {t.exit_mode === "trailing_sl" ? (
+                      <>
+                        <div className="text-emerald-500">
+                          Peak: ₹{(t.peak_price ?? t.entry_price).toFixed(2)}
+                        </div>
+                        <div className="text-rose-500">
+                          Trail SL (-{t.trail_pct ?? 20}%): ₹{t.sl_price.toFixed(2)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-emerald-500">
+                          T: ₹{(t.target_price ?? t.entry_price * 1.2).toFixed(2)}
+                        </div>
+                        <div className="text-rose-500">SL: ₹{t.sl_price.toFixed(2)}</div>
+                      </>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center">
                     <span

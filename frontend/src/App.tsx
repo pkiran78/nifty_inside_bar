@@ -15,14 +15,21 @@ import { ScreenerPage } from "./pages/ScreenerPage";
 
 const THEME_STORAGE = "inside_bar_theme";
 type ThemeMode = "dark" | "light";
-type ActiveTab = "screener" | "auto" | "kiran" | "analytics" | "rules";
+type ActiveTab =
+  | "ib_screener"
+  | "mom_screener"
+  | "auto"
+  | "momentum"
+  | "kiran"
+  | "analytics"
+  | "rules";
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(THEME_STORAGE);
     return saved === "light" ? "light" : "dark";
   });
-  const [activeTab, setActiveTab] = useState<ActiveTab>("screener");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("ib_screener");
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [authEnabled, setAuthEnabled] = useState(true);
@@ -75,20 +82,22 @@ export function App() {
             </div>
             <div>
               <h1 className="text-base font-extrabold tracking-tight text-zinc-900 dark:text-white">
-                INSIDE BAR <span className="text-orange-500">PRO</span>
+                NIFTY 500 <span className="text-orange-500">BLEND PRO</span>
               </h1>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                Nifty 500 Screener &amp; ₹5L Forward Test
+                ₹10L Forward Test (Inside Bar ₹5L + Weekly Momentum ₹5L)
               </p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-obsidian-900">
+          <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-obsidian-900">
             {(
               [
-                ["screener", "Screener"],
-                ["auto", "Auto Bot ₹5L"],
-                ["kiran", "Kiran's Portfolio"],
+                ["ib_screener", "IB Screener"],
+                ["mom_screener", "Mom Screener"],
+                ["auto", "Inside Bar ₹5L"],
+                ["momentum", "Momentum ₹5L"],
+                ["kiran", "Kiran's Manual"],
                 ["analytics", "MoM / YoY"],
                 ["rules", "Rules"],
               ] as const
@@ -162,8 +171,17 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {activeTab === "screener" && (
+        {activeTab === "ib_screener" && (
           <ScreenerPage
+            strategy="inside_bar"
+            isAuthenticated={!authEnabled || Boolean(authUser)}
+            onRequireKey={() => setLoginModalOpen(true)}
+            onTradeChanged={bumpRefresh}
+          />
+        )}
+        {activeTab === "mom_screener" && (
+          <ScreenerPage
+            strategy="momentum"
             isAuthenticated={!authEnabled || Boolean(authUser)}
             onRequireKey={() => setLoginModalOpen(true)}
             onTradeChanged={bumpRefresh}
@@ -172,6 +190,14 @@ export function App() {
         {activeTab === "auto" && (
           <PortfolioPage
             account="auto"
+            isAuthenticated={!authEnabled || Boolean(authUser)}
+            onRequireKey={() => setLoginModalOpen(true)}
+            refreshSignal={refreshSignal}
+          />
+        )}
+        {activeTab === "momentum" && (
+          <PortfolioPage
+            account="momentum"
             isAuthenticated={!authEnabled || Boolean(authUser)}
             onRequireKey={() => setLoginModalOpen(true)}
             refreshSignal={refreshSignal}

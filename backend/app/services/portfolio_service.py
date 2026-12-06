@@ -1,4 +1,4 @@
-"""Paper portfolio state, trade lifecycle, and conservative EOD exit resolution."""
+"""Paper portfolio state, trade lifecycle, trailing SL, and conservative EOD exit resolution."""
 
 from dataclasses import dataclass
 from datetime import date
@@ -19,7 +19,11 @@ from backend.app.schemas import (
     PaperTradeOut,
 )
 from backend.app.services.quote_service import get_live_quotes
-from backend.app.services.scanner_service import ensure_portfolio_config
+from backend.app.services.scanner_service import (
+    ensure_portfolio_config,
+    normalize_account,
+    strategy_for_account,
+)
 
 
 @dataclass
@@ -44,9 +48,10 @@ def get_portfolio_state(
     live_quotes: Optional[dict[str, float]] = None,
     account: str = "auto",
 ) -> PortfolioState:
-    """Computes complete real-time portfolio accounting for `account` ('auto' or 'manual')."""
-    cfg = ensure_portfolio_config(db, account=account)
-    trades = db.scalars(select(PaperTrade).where(PaperTrade.account == account)).all()
+    """Computes complete real-time portfolio accounting for `account` ('auto', 'momentum', or 'manual')."""
+    acc = normalize_account(account)
+    cfg = ensure_portfolio_config(db, account=acc)
+    trades = db.scalars(select(PaperTrade).where(PaperTrade.account == acc)).all()
     closed = [t for t in trades if t.status == "CLOSED"]
     open_trades = [t for t in trades if t.status == "OPEN"]
 
@@ -75,7 +80,13 @@ def get_portfolio_state(
 
     wins = sum(1 for t in closed if float(t.realized_pnl or 0.0) > 0)
     win_rate = round((wins / len(closed)) * 100.0, 2) if closed else 0.0
-    latest_scan = db.scalar(select(ScanRun).order_by(desc(ScanRun.bar_date)).limit(1))
+
+    strat = strategy_for_account(acc)
+    latest_scan = db.scalar(
+        select(ScanRun).where(ScanRun.strategy == strat).order_by(desc(ScanRun.bar_date)).limit(1)
+    )
+    if latest_scan is None:
+        latest_scan = db.scalar(select(ScanRun).order_by(desc(ScanRun.bar_date)).limit(1))
 
     return PortfolioState(
         config=cfg,
@@ -102,12 +113,23 @@ def enrich_trade_out(trade: PaperTrade, quotes: dict[str, float]) -> PaperTradeO
         cur_val = round(cmp_px * int(trade.qty), 2)
         unr_pnl = round(cur_val - float(trade.invested_amount), 2)
         unr_pct = round((unr_pnl / float(trade.invested_amount)) * 100.0, 2) if trade.invested_amount > 0 else 0.0
-        dist_tgt = round(((float(trade.target_price) - cmp_px) / cmp_px) * 100.0, 2) if cmp_px > 0 else 0.0
-        dist_sl = round(((cmp_px - float(trade.sl_price)) / cmp_px) * 100.0, 2) if cmp_px > 0 else 0.0
 
-        if cmp_px >= float(trade.target_price):
+        dist_tgt: Optional[float] = None
+        if trade.target_price is not None and cmp_px > 0:
+            dist_tgt = round(((float(trade.target_price) - cmp_px) / cmp_px) * 100.0, 2)
+
+        effective_sl = float(trade.sl_price)
+        if trade.exit_mode == "trailing_sl" and trade.trail_pct:
+            live_peak = max(float(trade.peak_price or trade.entry_price), cmp_px)
+            effective_sl = max(effective_sl, round(live_peak * (1.0 - float(trade.trail_pct) / 100.0), 2))
+            out.peak_price = round(live_peak, 2)
+            out.sl_price = effective_sl
+
+        dist_sl = round(((cmp_px - effective_sl) / cmp_px) * 100.0, 2) if cmp_px > 0 else 0.0
+
+        if trade.target_price is not None and cmp_px >= float(trade.target_price):
             alert = "TARGET HIT"
-        elif cmp_px <= float(trade.sl_price):
+        elif cmp_px <= effective_sl:
             alert = "SL HIT"
         else:
             alert = "HOLD"
@@ -123,9 +145,9 @@ def enrich_trade_out(trade: PaperTrade, quotes: dict[str, float]) -> PaperTradeO
 
 
 def open_paper_trade(db: Session, req: PaperTradeBuyRequest) -> PaperTrade:
-    """Opens a paper trade for req.account ('auto' or 'manual') after validating entry guards."""
+    """Opens a paper trade for req.account ('auto', 'momentum', or 'manual') after validating entry guards."""
     sym = req.symbol.strip().upper().removesuffix(".NS")
-    acc = req.account
+    acc = normalize_account(req.account)
     state = get_portfolio_state(db, live_quotes={}, account=acc)
     cfg = state.config
 
@@ -160,8 +182,17 @@ def open_paper_trade(db: Session, req: PaperTradeBuyRequest) -> PaperTrade:
                 detail=f"Insufficient cash (need Rs {invested:,.2f}, available Rs {state.available_cash:,.2f}).",
             )
 
-    target_price = round(float(req.entry_price) * (1.0 + float(cfg.target_pct) / 100.0), 2)
-    sl_price = round(float(req.entry_price) * (1.0 - float(cfg.sl_pct) / 100.0), 2)
+    entry_px = round(float(req.entry_price), 2)
+    if cfg.exit_mode == "trailing_sl":
+        trail_pct = float(cfg.trail_pct or cfg.sl_pct or 20.0)
+        target_price = None
+        peak_price = entry_px
+        sl_price = round(peak_price * (1.0 - trail_pct / 100.0), 2)
+    else:
+        trail_pct = None
+        peak_price = None
+        target_price = round(entry_px * (1.0 + float(cfg.target_pct) / 100.0), 2)
+        sl_price = round(entry_px * (1.0 - float(cfg.sl_pct) / 100.0), 2)
 
     trade = PaperTrade(
         account=acc,
@@ -169,11 +200,14 @@ def open_paper_trade(db: Session, req: PaperTradeBuyRequest) -> PaperTrade:
         company_name=req.company_name.strip() or sym,
         status="OPEN",
         entry_date=req.entry_date,
-        entry_price=round(float(req.entry_price), 2),
+        entry_price=entry_px,
         qty=int(req.qty),
         invested_amount=invested,
+        exit_mode=cfg.exit_mode,
         target_price=target_price,
         sl_price=sl_price,
+        trail_pct=trail_pct,
+        peak_price=peak_price,
         mom_6m_pct=req.mom_6m_pct,
         setup_date=req.setup_date,
         scan_signal_id=req.scan_signal_id,
@@ -254,6 +288,33 @@ def evaluate_conservative_bar_exit(
     return None, None
 
 
+def evaluate_trailing_bar_exit(
+    open_px: float,
+    high_px: float,
+    low_px: float,
+    peak_price: float,
+    trail_pct: float,
+) -> tuple[Optional[float], Optional[str], float, float]:
+    """
+    Evaluates a trailing stoploss bar using prior peak (no intrabar lookahead):
+      1. Check Open <= trail_sl -> (Open, 'TRAIL_SL_GAP')
+      2. Check Low  <= trail_sl -> (trail_sl, 'TRAIL_SL')
+      3. Otherwise update peak = max(peak, High) and ratchet trail_sl upward.
+    """
+    mult = 1.0 - (float(trail_pct) / 100.0)
+    cur_peak = round(float(peak_price), 2)
+    trail_sl = round(cur_peak * mult, 2)
+
+    if open_px <= trail_sl:
+        return round(float(open_px), 2), "TRAIL_SL_GAP", cur_peak, trail_sl
+    if low_px <= trail_sl:
+        return trail_sl, "TRAIL_SL", cur_peak, trail_sl
+
+    new_peak = round(max(cur_peak, float(high_px)), 2)
+    new_sl = round(new_peak * mult, 2)
+    return None, None, new_peak, new_sl
+
+
 def _fetch_ohlc_history(symbols: list[str], start_date: date) -> dict[str, pd.DataFrame]:
     """Fetches daily OHLC bars per symbol starting from `start_date`."""
     if not symbols:
@@ -283,7 +344,6 @@ def _fetch_ohlc_history(symbols: list[str], start_date: date) -> dict[str, pd.Da
                 if not df.empty:
                     out[sym] = df
     else:
-        # Single symbol download
         sym = symbols[0]
         if {"Open", "High", "Low", "Close"}.issubset(set(raw.columns)):
             df = raw[["Open", "High", "Low", "Close"]].dropna()
@@ -298,39 +358,68 @@ def process_eod_exits(
     account: str = "auto",
 ) -> list[PaperTrade]:
     """
-    Evaluates all OPEN paper trades for `account` against daily OHLC bars strictly AFTER entry_date.
-    If ohlc_by_symbol is omitted, fetches daily bars via yfinance from earliest entry_date.
+    Evaluates all OPEN paper trades for `account` against daily OHLC bars strictly AFTER entry_date
+    (and for trailing SL trades, ratchets peak_price & sl_price chronologically without re-evaluating processed bars).
     """
+    acc = normalize_account(account)
     open_trades = db.scalars(
-        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == account)
+        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == acc)
     ).all()
     if not open_trades:
         return []
 
     bars_map = ohlc_by_symbol
     if bars_map is None:
-        earliest = min(t.entry_date for t in open_trades)
+        earliest = min(t.last_trail_bar_date or t.entry_date for t in open_trades)
         symbols = sorted({t.symbol for t in open_trades})
         bars_map = _fetch_ohlc_history(symbols, start_date=earliest)
 
     closed_now: list[PaperTrade] = []
+    updated_trailing = False
+
     for trade in open_trades:
         df = bars_map.get(trade.symbol)
         if df is None or df.empty:
             continue
 
-        # Evaluate bars chronologically strictly AFTER entry_date
+        is_trailing = trade.exit_mode == "trailing_sl"
+        trail_pct = float(trade.trail_pct or 20.0)
+        peak = float(trade.peak_price or trade.entry_price)
+        last_processed = trade.last_trail_bar_date or trade.entry_date
+
         for idx, row in df.sort_index().iterrows():
             bar_dt = pd.Timestamp(idx).date()
-            if bar_dt <= trade.entry_date:
+            if is_trailing:
+                if bar_dt <= last_processed:
+                    continue
+            elif bar_dt <= trade.entry_date:
                 continue
-            exit_px, reason = evaluate_conservative_bar_exit(
-                open_px=float(row["Open"]),
-                high_px=float(row["High"]),
-                low_px=float(row["Low"]),
-                target_price=float(trade.target_price),
-                sl_price=float(trade.sl_price),
-            )
+
+            o_px = float(row["Open"])
+            h_px = float(row["High"])
+            l_px = float(row["Low"])
+
+            if is_trailing:
+                exit_px, reason, peak, new_sl = evaluate_trailing_bar_exit(
+                    open_px=o_px,
+                    high_px=h_px,
+                    low_px=l_px,
+                    peak_price=peak,
+                    trail_pct=trail_pct,
+                )
+                trade.peak_price = peak
+                trade.sl_price = new_sl
+                trade.last_trail_bar_date = bar_dt
+                updated_trailing = True
+            else:
+                exit_px, reason = evaluate_conservative_bar_exit(
+                    open_px=o_px,
+                    high_px=h_px,
+                    low_px=l_px,
+                    target_price=float(trade.target_price or (trade.entry_price * 1.2)),
+                    sl_price=float(trade.sl_price),
+                )
+
             if exit_px is not None and reason is not None:
                 exit_val = float(exit_px) * int(trade.qty)
                 realized = round(exit_val - float(trade.invested_amount), 2)
@@ -345,7 +434,7 @@ def process_eod_exits(
                 closed_now.append(trade)
                 break
 
-    if closed_now:
+    if closed_now or updated_trailing:
         db.commit()
         for t in closed_now:
             db.refresh(t)
@@ -360,19 +449,20 @@ def record_equity_snapshot(
     account: str = "auto",
 ) -> EquitySnapshot:
     """Upserts an EquitySnapshot row for `(account, snapshot_date)`."""
-    state = get_portfolio_state(db, live_quotes=live_quotes, account=account)
+    acc = normalize_account(account)
+    state = get_portfolio_state(db, live_quotes=live_quotes, account=acc)
     snap_dt = snapshot_date or (state.latest_scan.bar_date if state.latest_scan else date.today())
     br = breadth_pct if breadth_pct is not None else (state.latest_scan.breadth_pct if state.latest_scan else None)
 
     existing = db.scalar(
         select(EquitySnapshot).where(
-            EquitySnapshot.account == account,
+            EquitySnapshot.account == acc,
             EquitySnapshot.snapshot_date == snap_dt,
         )
     )
     if existing is None:
         snap = EquitySnapshot(
-            account=account,
+            account=acc,
             snapshot_date=snap_dt,
             cash=state.available_cash,
             holdings_value=state.holdings_value,
@@ -398,10 +488,7 @@ def record_equity_snapshot(
 
 
 def _fetch_todays_open_prices(symbols: list[str], trade_dt: date) -> dict[str, float]:
-    """
-    Fetches today's NSE opening price (`Open`) ONLY for symbols whose latest Yahoo Finance
-    daily bar date matches `trade_dt` (naturally skipping NSE holidays and stale bars).
-    """
+    """Fetches today's NSE opening price (`Open`) ONLY when latest bar date matches `trade_dt`."""
     if not symbols:
         return {}
     yf_tickers = [f"{s}.NS" for s in symbols]
@@ -447,15 +534,18 @@ def auto_buy_next_open(
     trade_date: Optional[date] = None,
     open_prices_by_symbol: Optional[dict[str, float]] = None,
     ignore_disabled: bool = False,
+    account: str = "auto",
 ) -> AutoBuyResponse:
     """
-    Automatically executes morning Open paper buys (09:25 AM IST):
-      - Evaluates yesterday's persisted ScanRun signals ordered by Rank (Mom_6M_% desc)
-      - Verifies BULLISH Market Breadth (> min_breadth_pct)
-      - Enforces max_buys_per_day (default 3) & max_slots (default 10) & available cash
-      - Enforces Gap <= max_gap_up_pct (default +2.0%) relative to prior Breakout_Close
+    Executes morning Open paper buys (09:25 AM IST) for `account` ('auto' or 'momentum'):
+      - 'auto' (Inside Bar): Mon-Fri, Max 3/day, Gap <= +2%, Fixed +20%/-10%.
+      - 'momentum' (Weekly Momentum): Scheduled on Mondays only (from Friday scan), Gap <= +5%, 20% Trailing SL.
     """
-    cfg = ensure_portfolio_config(db)
+    acc = normalize_account(account)
+    if acc == "manual":
+        acc = "auto"
+    strat = strategy_for_account(acc)
+    cfg = ensure_portfolio_config(db, account=acc)
     trade_dt = trade_date or date.today()
 
     if not cfg.auto_trade_enabled and not ignore_disabled:
@@ -467,8 +557,18 @@ def auto_buy_next_open(
             status_message="Auto-trading is disabled in PortfolioConfig.",
         )
 
+    if acc == "momentum" and not ignore_disabled and trade_dt.weekday() != 0:
+        return AutoBuyResponse(
+            trade_date=trade_dt,
+            opened_count=0,
+            opened_trades=[],
+            skipped=[],
+            status_message=f"Weekly Momentum Auto-Buy runs on Mondays only (skipped {trade_dt.strftime('%A')}).",
+        )
+
     latest_scan = db.scalar(
         select(ScanRun)
+        .where(ScanRun.strategy == strat)
         .options(selectinload(ScanRun.signals))
         .order_by(desc(ScanRun.bar_date))
         .limit(1)
@@ -479,7 +579,7 @@ def auto_buy_next_open(
             opened_count=0,
             opened_trades=[],
             skipped=[],
-            status_message="No EOD ScanRun found yet.",
+            status_message=f"No EOD ScanRun found yet for {strat}.",
         )
 
     if latest_scan.bar_date >= trade_dt:
@@ -519,9 +619,8 @@ def auto_buy_next_open(
             status_message=f"0 qualifying buy signals in scan {latest_scan.bar_date}.",
         )
 
-    # Check idempotent daily cap (counts automated trades already opened on trade_dt)
     trades_today = db.scalars(
-        select(PaperTrade).where(PaperTrade.account == "auto", PaperTrade.entry_date == trade_dt)
+        select(PaperTrade).where(PaperTrade.account == acc, PaperTrade.entry_date == trade_dt)
     ).all()
     already_today = len(trades_today)
     daily_remaining = max(0, int(cfg.max_buys_per_day) - already_today)
@@ -550,13 +649,17 @@ def auto_buy_next_open(
                 status_message=f"No opening market bar available for {trade_dt} (NSE holiday or pre-open).",
             )
 
-    state = get_portfolio_state(db, live_quotes=open_map, account="auto")
+    state = get_portfolio_state(db, live_quotes=open_map, account=acc)
     available_cash = state.available_cash
     mtm_equity = state.mtm_equity
     open_trades = db.scalars(
-        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == "auto")
+        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == acc)
+    ).all()
+    closed_today = db.scalars(
+        select(PaperTrade).where(PaperTrade.status == "CLOSED", PaperTrade.account == acc, PaperTrade.exit_date == trade_dt)
     ).all()
     held_symbols = {t.symbol for t in open_trades}
+    exited_today_symbols = {t.symbol for t in closed_today}
     open_slots_cnt = len(open_trades)
     slot_target = mtm_equity / max(1, int(cfg.max_slots))
 
@@ -571,6 +674,9 @@ def auto_buy_next_open(
             break
         if sig.symbol in held_symbols:
             skipped.append(AutoBuySkipItem(symbol=sig.symbol, rank=sig.rank, reason="Already held"))
+            continue
+        if acc == "momentum" and sig.symbol in exited_today_symbols:
+            skipped.append(AutoBuySkipItem(symbol=sig.symbol, rank=sig.rank, reason="Exited today (no same-day rebuy)"))
             continue
 
         open_px = open_map.get(sig.symbol)
@@ -601,25 +707,37 @@ def auto_buy_next_open(
             )
             continue
 
-        invested = round(float(open_px) * qty, 2)
-        target_price = round(float(open_px) * (1.0 + float(cfg.target_pct) / 100.0), 2)
-        sl_price = round(float(open_px) * (1.0 - float(cfg.sl_pct) / 100.0), 2)
+        open_px_f = round(float(open_px), 2)
+        invested = round(open_px_f * qty, 2)
+        if cfg.exit_mode == "trailing_sl":
+            trail_pct = float(cfg.trail_pct or cfg.sl_pct or 20.0)
+            target_price = None
+            peak_price = open_px_f
+            sl_price = round(open_px_f * (1.0 - trail_pct / 100.0), 2)
+        else:
+            trail_pct = None
+            peak_price = None
+            target_price = round(open_px_f * (1.0 + float(cfg.target_pct) / 100.0), 2)
+            sl_price = round(open_px_f * (1.0 - float(cfg.sl_pct) / 100.0), 2)
 
         trade = PaperTrade(
-            account="auto",
+            account=acc,
             symbol=sig.symbol,
             company_name=sig.company_name,
             status="OPEN",
             entry_date=trade_dt,
-            entry_price=round(float(open_px), 2),
+            entry_price=open_px_f,
             qty=qty,
             invested_amount=invested,
+            exit_mode=cfg.exit_mode,
             target_price=target_price,
             sl_price=sl_price,
+            trail_pct=trail_pct,
+            peak_price=peak_price,
             mom_6m_pct=sig.mom_6m_pct,
             setup_date=sig.setup_date,
             scan_signal_id=sig.id,
-            notes=f"Auto-Buy 9:25 Open | Rank #{sig.rank} | Gap {gap_pct:+.2f}%",
+            notes=f"Auto-Buy 9:25 Open ({strat}) | Rank #{sig.rank} | Gap {gap_pct:+.2f}%",
             allow_regime_override=False,
         )
         db.add(trade)
@@ -632,7 +750,7 @@ def auto_buy_next_open(
         db.commit()
         for t in opened_trades:
             db.refresh(t)
-        record_equity_snapshot(db, snapshot_date=trade_dt, live_quotes=open_map)
+        record_equity_snapshot(db, snapshot_date=trade_dt, live_quotes=open_map, account=acc)
 
     msg = (
         f"Auto-bought {len(opened_trades)} position(s) at {trade_dt} Open "

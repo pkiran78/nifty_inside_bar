@@ -1,5 +1,6 @@
 export interface ScanRun {
   id: number;
+  strategy: "inside_bar" | "momentum";
   bar_date: string;
   ran_at: string;
   breadth_pct: number;
@@ -24,7 +25,7 @@ export interface BuySignal {
   color_pattern: string;
   entry_price: number;
   live_cmp?: number | null;
-  target_price: number;
+  target_price?: number | null;
   sl_price: number;
   suggested_qty: number;
   mom_6m_pct: number;
@@ -69,14 +70,18 @@ export interface LatestScreenerResponse {
   watchlist: WatchlistItem[];
 }
 
-export type AccountType = "auto" | "manual";
+export type StrategyType = "inside_bar" | "momentum";
+export type TradeAccountType = "auto" | "momentum" | "manual";
+export type AccountType = "auto" | "momentum" | "manual" | "combined";
 
 export interface PortfolioConfig {
   account: AccountType;
   initial_capital: number;
   max_slots: number;
+  exit_mode: "fixed" | "trailing_sl" | "blend";
   target_pct: number;
   sl_pct: number;
+  trail_pct?: number | null;
   min_breadth_pct: number;
   min_turnover_cr: number;
   auto_trade_enabled: boolean;
@@ -87,7 +92,7 @@ export interface PortfolioConfig {
 
 export interface PaperTrade {
   id: number;
-  account: AccountType;
+  account: TradeAccountType;
   symbol: string;
   company_name: string;
   status: "OPEN" | "CLOSED";
@@ -95,8 +100,12 @@ export interface PaperTrade {
   entry_price: number;
   qty: number;
   invested_amount: number;
-  target_price: number;
+  exit_mode: "fixed" | "trailing_sl";
+  target_price?: number | null;
   sl_price: number;
+  trail_pct?: number | null;
+  peak_price?: number | null;
+  last_trail_bar_date?: string | null;
   mom_6m_pct?: number | null;
   setup_date?: string | null;
   scan_signal_id?: number | null;

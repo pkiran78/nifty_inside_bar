@@ -1,16 +1,18 @@
 import { TrendingUp, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AuthRequiredError, buyPaperTrade } from "../api/client";
-import type { AccountType, BuySignal } from "../types/api";
+import type { BuySignal, TradeAccountType } from "../types/api";
 
 interface BuyTradeModalProps {
   open: boolean;
-  account?: AccountType;
+  account?: TradeAccountType;
+  allowAccountSelect?: boolean;
   prefillSignal: BuySignal | null;
   defaultDate: string;
   slotAllocation: number;
   targetPct: number;
   slPct: number;
+  exitMode?: "fixed" | "trailing_sl";
   onClose: () => void;
   onSuccess: () => void;
   onRequireKey: () => void;
@@ -19,15 +21,18 @@ interface BuyTradeModalProps {
 export function BuyTradeModal({
   open,
   account = "manual",
+  allowAccountSelect = false,
   prefillSignal,
   defaultDate,
   slotAllocation,
   targetPct,
   slPct,
+  exitMode = "fixed",
   onClose,
   onSuccess,
   onRequireKey,
 }: BuyTradeModalProps) {
+  const [targetAccount, setTargetAccount] = useState<TradeAccountType>(account);
   const [symbol, setSymbol] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [entryDate, setEntryDate] = useState(defaultDate);
@@ -42,6 +47,7 @@ export function BuyTradeModal({
     if (!open) return;
     setError(null);
     setAllowOverride(false);
+    setTargetAccount(account);
     if (prefillSignal) {
       setSymbol(prefillSignal.symbol);
       setCompanyName(prefillSignal.company_name);
@@ -61,15 +67,24 @@ export function BuyTradeModal({
       setQty("");
       setNotes("");
     }
-  }, [open, prefillSignal, defaultDate, slotAllocation]);
+  }, [open, account, prefillSignal, defaultDate, slotAllocation]);
 
   if (!open) return null;
 
+  const isTrailing = targetAccount === "momentum" || (targetAccount === account && exitMode === "trailing_sl");
+  const effSlPct = targetAccount === "momentum" ? 20 : slPct;
   const pxNum = Number(entryPrice) || 0;
   const qtyNum = Number(qty) || 0;
   const invested = pxNum * qtyNum;
   const targetPx = pxNum * (1 + targetPct / 100);
-  const slPx = pxNum * (1 - slPct / 100);
+  const slPx = pxNum * (1 - effSlPct / 100);
+
+  const accountLabel =
+    targetAccount === "momentum"
+      ? "Weekly Momentum Bot ₹5L (20% Trail SL)"
+      : targetAccount === "auto"
+      ? "Inside Bar Bot ₹5L (+20% / -10%)"
+      : "Kiran's Portfolio (Manual)";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +92,7 @@ export function BuyTradeModal({
     setError(null);
     try {
       await buyPaperTrade({
-        account,
+        account: targetAccount,
         symbol: symbol.trim().toUpperCase(),
         company_name: companyName.trim(),
         entry_date: entryDate,
@@ -112,7 +127,7 @@ export function BuyTradeModal({
                 {prefillSignal ? `Paper Buy: ${prefillSignal.symbol}` : "Log Paper Buy Trade"}
               </h3>
               <p className="text-[11px] font-medium text-orange-500">
-                Target: {account === "manual" ? "Kiran's Portfolio (Manual)" : "Auto Bot ₹5L"}
+                Target: {accountLabel}
               </p>
             </div>
           </div>
@@ -128,6 +143,22 @@ export function BuyTradeModal({
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+          {allowAccountSelect && (
+            <div>
+              <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                Target Paper Portfolio
+              </label>
+              <select
+                value={targetAccount}
+                onChange={(e) => setTargetAccount(e.target.value as TradeAccountType)}
+                className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm font-semibold outline-none focus:border-orange-500 dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
+              >
+                <option value="auto">Inside Bar Bot ₹5L (10 slots, +20%/-10%)</option>
+                <option value="momentum">Weekly Momentum Bot ₹5L (20 slots, 20% Trail SL)</option>
+                <option value="manual">Kiran&apos;s Portfolio (Manual ₹5L)</option>
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">NSE Symbol</label>
@@ -192,11 +223,13 @@ export function BuyTradeModal({
               </div>
             </div>
             <div>
-              <div className="text-zinc-500">Target (+{targetPct}%)</div>
-              <div className="font-bold text-emerald-500">₹{targetPx.toFixed(2)}</div>
+              <div className="text-zinc-500">{isTrailing ? "Target" : `Target (+${targetPct}%)`}</div>
+              <div className="font-bold text-emerald-500">
+                {isTrailing ? "Trail 20%" : `₹${targetPx.toFixed(2)}`}
+              </div>
             </div>
             <div>
-              <div className="text-zinc-500">SL (-{slPct}%)</div>
+              <div className="text-zinc-500">{isTrailing ? `Init Trail SL (-${effSlPct}%)` : `SL (-${effSlPct}%)`}</div>
               <div className="font-bold text-rose-500">₹{slPx.toFixed(2)}</div>
             </div>
           </div>

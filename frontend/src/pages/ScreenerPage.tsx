@@ -4,19 +4,24 @@ import { BuySignalsTable } from "../components/BuySignalsTable";
 import { BuyTradeModal } from "../components/BuyTradeModal";
 import { RegimeBanner } from "../components/RegimeBanner";
 import { WatchlistTable } from "../components/WatchlistTable";
-import type { BuySignal, LatestScreenerResponse } from "../types/api";
+import type { BuySignal, LatestScreenerResponse, StrategyType, TradeAccountType } from "../types/api";
 
 interface ScreenerPageProps {
+  strategy: StrategyType;
   isAuthenticated: boolean;
   onRequireKey: () => void;
   onTradeChanged?: () => void;
 }
 
 export function ScreenerPage({
+  strategy,
   isAuthenticated,
   onRequireKey,
   onTradeChanged,
 }: ScreenerPageProps) {
+  const isMomentum = strategy === "momentum";
+  const defaultAccount: TradeAccountType = isMomentum ? "momentum" : "auto";
+
   const [data, setData] = useState<LatestScreenerResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -28,16 +33,17 @@ export function ScreenerPage({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchLatestScreener(true, "manual");
+      const res = await fetchLatestScreener(true, strategy, defaultAccount);
       setData(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load screener data");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [strategy, defaultAccount]);
 
   useEffect(() => {
+    setActiveSubTab("buy");
     void loadScreener();
   }, [loadScreener]);
 
@@ -49,7 +55,7 @@ export function ScreenerPage({
     setRefreshing(true);
     setError(null);
     try {
-      await triggerEodScan(true, false);
+      await triggerEodScan(true, false, "all");
       await loadScreener();
     } catch (err) {
       if (err instanceof AuthRequiredError) {
@@ -64,7 +70,9 @@ export function ScreenerPage({
   if (loading && !data) {
     return (
       <div className="flex h-64 items-center justify-center rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-obsidian-900">
-        <div className="text-sm font-medium text-orange-500">Loading Nifty 500 Screener...</div>
+        <div className="text-sm font-medium text-orange-500">
+          Loading {isMomentum ? "Momentum Leaderboard" : "Inside Bar Screener"}...
+        </div>
       </div>
     );
   }
@@ -79,7 +87,7 @@ export function ScreenerPage({
 
       <RegimeBanner
         scan={data?.scan ?? null}
-        slotAllocation={data?.slot_allocation ?? 50000}
+        slotAllocation={data?.slot_allocation ?? (isMomentum ? 25000 : 50000)}
         minBreadthPct={data?.min_breadth_pct ?? 40}
         refreshing={refreshing}
         onRefreshScan={handleRefreshScan}
@@ -95,28 +103,41 @@ export function ScreenerPage({
                 : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
             }`}
           >
-            Buy Signals Now ({data?.buy_signals.length ?? 0})
+            {isMomentum
+              ? `Momentum Leaders (${data?.buy_signals.length ?? 0})`
+              : `Buy Signals Now (${data?.buy_signals.length ?? 0})`}
           </button>
-          <button
-            onClick={() => setActiveSubTab("watchlist")}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              activeSubTab === "watchlist"
-                ? "bg-orange-500 text-black shadow-sm"
-                : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-            }`}
-          >
-            Watchlist Pending ({data?.watchlist.length ?? 0})
-          </button>
+          {!isMomentum && (
+            <button
+              onClick={() => setActiveSubTab("watchlist")}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                activeSubTab === "watchlist"
+                  ? "bg-orange-500 text-black shadow-sm"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
+              }`}
+            >
+              Watchlist Pending ({data?.watchlist.length ?? 0})
+            </button>
+          )}
         </div>
 
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Priority sorted by <strong className="text-orange-500">6-Month Momentum</strong> &middot; +20% Target / -10% SL
+          {isMomentum ? (
+            <>
+              <strong className="text-orange-500">Weekly Momentum (20 slots &middot; ₹5L)</strong> &middot; Monday 9:25 AM Open (Gap &le; +5%) &middot; 20% Trailing SL
+            </>
+          ) : (
+            <>
+              Priority sorted by <strong className="text-orange-500">6-Month Momentum</strong> &middot; 10 slots &middot; +20% Target / -10% SL
+            </>
+          )}
         </p>
       </div>
 
-      {activeSubTab === "buy" ? (
+      {activeSubTab === "buy" || isMomentum ? (
         <BuySignalsTable
           signals={data?.buy_signals ?? []}
+          strategy={strategy}
           regimeStatus={data?.scan?.regime_status}
           onBuySignal={(sig) => {
             if (!isAuthenticated) {
@@ -132,12 +153,14 @@ export function ScreenerPage({
 
       <BuyTradeModal
         open={selectedSignal !== null}
-        account="manual"
+        account={defaultAccount}
+        allowAccountSelect={true}
         prefillSignal={selectedSignal}
         defaultDate={data?.scan?.bar_date ?? new Date().toISOString().slice(0, 10)}
-        slotAllocation={data?.slot_allocation ?? 50000}
-        targetPct={20}
-        slPct={10}
+        slotAllocation={data?.slot_allocation ?? (isMomentum ? 25000 : 50000)}
+        targetPct={isMomentum ? 0 : 20}
+        slPct={isMomentum ? 20 : 10}
+        exitMode={isMomentum ? "trailing_sl" : "fixed"}
         onClose={() => setSelectedSignal(null)}
         onSuccess={() => {
           void loadScreener();

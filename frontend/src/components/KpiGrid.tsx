@@ -44,7 +44,10 @@ export function KpiGrid({ dashboard }: KpiGridProps) {
     {
       label: "Next Slot Capital",
       value: formatInr(dashboard.next_slot_allocation),
-      sub: `+${dashboard.config.target_pct}% Target / -${dashboard.config.sl_pct}% SL`,
+      sub:
+        dashboard.config.exit_mode === "trailing_sl"
+          ? `No Target · ${dashboard.config.trail_pct ?? dashboard.config.sl_pct}% Trail SL`
+          : `+${dashboard.config.target_pct}% Target / -${dashboard.config.sl_pct}% SL`,
       accent: "text-zinc-900 dark:text-white",
     },
   ];

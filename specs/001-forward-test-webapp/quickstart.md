@@ -56,23 +56,35 @@ npm run dev
 
 ---
 
-## 4. Production Deployment (Railway + Vercel)
+## 4. Production Deployment ($0 Free Tier: Neon + Render + Vercel + GitHub Actions)
 
-### Backend on Railway (PostgreSQL + FastAPI)
-1. Create a Railway project from your GitHub `nifty_inside_bar` repository and attach a **PostgreSQL** database plugin.
-2. Point the service to **`backend/Dockerfile`** (with build context at repo root `.` so root screener modules are included).
-3. Configure Railway environment variables:
-   - `DATABASE_URL` *(auto-injected by Railway PostgreSQL plugin)*
-   - `AUTH_USERNAME` = `kiran` *(login username for paper trade mutations)*
-   - `AUTH_PASSWORD` = `<your-login-password>` *(login password)*
-   - `AUTH_SECRET_KEY` = `<random-32-char-secret>` *(signs 7-day Bearer login tokens)*
-   - `APP_WRITE_KEY` = `<automation-secret>` *(used by GitHub Actions cron backup)*
-   - `CORS_ORIGINS` = `https://<your-app>.vercel.app`
-   - `ENABLE_SCHEDULER` = `true`
-4. Verify `GET https://<your-backend>.up.railway.app/api/health` returns `"status": "ok"`.
+### A. Database on Neon (`https://neon.tech` — $0 Forever)
+1. Create a free project (`nifty-inside-bar`) on Neon (no credit card required).
+2. Copy the PostgreSQL connection string (`postgresql://neondb_owner:...@.../neondb?sslmode=require`).
 
-### Frontend on Vercel (React + Vite)
+### B. Backend on Render (`https://render.com` — Free Web Service)
+1. **New + → Web Service** → connect your GitHub `nifty_inside_bar` repo.
+2. Settings:
+   - **Language**: `Docker`
+   - **Root Directory**: leave blank (`.`)
+   - **Dockerfile Path**: `backend/Dockerfile`
+   - **Instance Type**: `Free`
+3. Environment variables:
+   - `DATABASE_URL` = *(paste your Neon connection string)*
+   - `AUTH_USERNAME` = `kiran`
+   - `AUTH_PASSWORD` = `<strong-login-password>`
+   - `AUTH_SECRET_KEY` = `<random-32-char-secret>`
+   - `APP_WRITE_KEY` = `<automation-secret>`
+   - `CORS_ORIGINS` = `https://<your-app>.vercel.app,http://localhost:5173`
+   - `ENABLE_SCHEDULER` = `false` *(Render Free sleeps after 15 min idle; GitHub Actions triggers 9:25 AM & 4:05 PM jobs reliably)*
+4. Verify `GET https://<your-service>.onrender.com/api/health` returns `"status": "ok"`.
+
+### C. Frontend on Vercel (`https://vercel.com` — $0 Forever)
 1. Import the same GitHub repository in Vercel and set **Root Directory** to `frontend`.
 2. Framework preset: **Vite** (`npm run build` -> `dist/`).
-3. Add Environment Variable: `VITE_API_URL` = `https://<your-backend>.up.railway.app`.
-4. *(Optional Backup EOD Trigger)*: Add `RAILWAY_BACKEND_URL` and `APP_WRITE_KEY` in GitHub Secrets for `.github/workflows/daily_webapp_scan.yml`.
+3. Add Environment Variable: `VITE_API_URL` = `https://<your-service>.onrender.com`.
+
+### D. Automated Daily Wake-Up & Cron via GitHub Actions
+Add two GitHub repository secrets (**Settings → Secrets and variables → Actions**) for `.github/workflows/daily_webapp_scan.yml`:
+- `BACKEND_URL` = `https://<your-service>.onrender.com`
+- `APP_WRITE_KEY` = `<same secret set on Render>`

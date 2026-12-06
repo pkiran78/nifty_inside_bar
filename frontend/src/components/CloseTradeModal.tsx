@@ -13,7 +13,7 @@ interface CloseTradeModalProps {
 export function CloseTradeModal({ trade, onClose, onSuccess, onRequireKey }: CloseTradeModalProps) {
   const [exitDate, setExitDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [exitPrice, setExitPrice] = useState("");
-  const [exitReason, setExitReason] = useState<"TARGET" | "SL" | "MANUAL">("MANUAL");
+  const [exitReason, setExitReason] = useState<"TARGET" | "SL" | "TRAIL_SL" | "MANUAL">("MANUAL");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,10 +24,10 @@ export function CloseTradeModal({ trade, onClose, onSuccess, onRequireKey }: Clo
     setExitDate(new Date().toISOString().slice(0, 10));
     const px = trade.live_cmp ?? trade.entry_price;
     setExitPrice(String(px));
-    if (px >= trade.target_price) {
+    if (trade.target_price != null && px >= trade.target_price) {
       setExitReason("TARGET");
     } else if (px <= trade.sl_price) {
-      setExitReason("SL");
+      setExitReason(trade.exit_mode === "trailing_sl" ? "TRAIL_SL" : "SL");
     } else {
       setExitReason("MANUAL");
     }
@@ -111,11 +111,17 @@ export function CloseTradeModal({ trade, onClose, onSuccess, onRequireKey }: Clo
             <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Exit Reason</label>
             <select
               value={exitReason}
-              onChange={(e) => setExitReason(e.target.value as "TARGET" | "SL" | "MANUAL")}
+              onChange={(e) => setExitReason(e.target.value as "TARGET" | "SL" | "TRAIL_SL" | "MANUAL")}
               className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm outline-none focus:border-orange-500 dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
             >
-              <option value="TARGET">TARGET (+20%)</option>
-              <option value="SL">STOPLOSS (-10%)</option>
+              {trade.exit_mode === "trailing_sl" ? (
+                <option value="TRAIL_SL">TRAIL_SL (-{trade.trail_pct ?? 20}%)</option>
+              ) : (
+                <>
+                  <option value="TARGET">TARGET (+20%)</option>
+                  <option value="SL">STOPLOSS (-10%)</option>
+                </>
+              )}
               <option value="MANUAL">MANUAL</option>
             </select>
           </div>

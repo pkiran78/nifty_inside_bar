@@ -23,7 +23,7 @@ interface AnalyticsPageProps {
 }
 
 export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
-  const [account, setAccount] = useState<AccountType>("auto");
+  const [account, setAccount] = useState<AccountType>("combined");
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [monthly, setMonthly] = useState<MonthlyAnalyticsRow[]>([]);
   const [yearly, setYearly] = useState<YearlyAnalyticsRow[]>([]);
@@ -75,15 +75,17 @@ export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
             Forward-Test Performance Analytics
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Switch between Automated 9:25 AM Bot and Kiran&apos;s Manual Portfolio
+            Track Combined ₹10L Blend, Inside Bar ₹5L, Weekly Momentum ₹5L, or Kiran&apos;s Manual Portfolio
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-zinc-200 bg-white p-1 dark:border-zinc-800 dark:bg-obsidian-900">
+        <div className="inline-flex flex-wrap rounded-xl border border-zinc-200 bg-white p-1 dark:border-zinc-800 dark:bg-obsidian-900">
           {(
             [
-              ["auto", "Auto Bot ₹5L"],
-              ["manual", "Kiran's Portfolio"],
+              ["combined", "Combined ₹10L"],
+              ["auto", "Inside Bar ₹5L"],
+              ["momentum", "Momentum ₹5L"],
+              ["manual", "Kiran's Manual"],
             ] as const
           ).map(([acc, lbl]) => (
             <button
@@ -116,7 +118,7 @@ export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
               {summary.cumulative_return_pct.toFixed(2)}%
             </div>
             <div className="text-xs text-zinc-500">
-              10Y Bench: {summary.benchmark_10y.cagr_pct}% CAGR
+              15Y Bench: {summary.benchmark_10y.cagr_pct}% CAGR
             </div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-obsidian-900">
@@ -125,7 +127,7 @@ export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
               {summary.win_rate_pct.toFixed(2)}%
             </div>
             <div className="text-xs text-zinc-500">
-              10Y Bench: {summary.benchmark_10y.win_rate_pct}%
+              15Y Bench: {summary.benchmark_10y.win_rate_pct}%
             </div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-obsidian-900">
@@ -150,7 +152,7 @@ export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
               {summary.max_drawdown_pct.toFixed(2)}%
             </div>
             <div className="text-xs text-zinc-500">
-              10Y Bench: {summary.benchmark_10y.max_drawdown_pct}%
+              15Y Bench: {summary.benchmark_10y.max_drawdown_pct}%
             </div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-obsidian-900">
@@ -159,7 +161,13 @@ export function AnalyticsPage({ refreshSignal }: AnalyticsPageProps) {
               <span className="text-emerald-500">+{summary.avg_win_pct.toFixed(1)}%</span> /{" "}
               <span className="text-rose-500">{summary.avg_loss_pct.toFixed(1)}%</span>
             </div>
-            <div className="text-xs text-zinc-500">Target +20% / SL -10%</div>
+            <div className="text-xs text-zinc-500">
+              {account === "momentum"
+                ? "20% Trail SL · No Target"
+                : account === "combined"
+                ? "50/50 Blend (IB + Mom)"
+                : "Target +20% / SL -10%"}
+            </div>
           </div>
         </div>
       )}

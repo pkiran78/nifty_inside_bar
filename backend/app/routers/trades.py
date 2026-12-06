@@ -33,16 +33,17 @@ router = APIRouter(tags=["trades"])
 
 @router.get("/trades", response_model=list[PaperTradeOut])
 def list_trades(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     status_filter: str = Query(default="ALL", alias="status"),
     year: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern="^\\d{4}-\\d{2}$"),
     symbol: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[PaperTradeOut]:
+    accs = ("auto", "momentum") if account == "combined" else (account,)
     q = (
         select(PaperTrade)
-        .where(PaperTrade.account == account)
+        .where(PaperTrade.account.in_(accs))
         .order_by(desc(PaperTrade.entry_date), desc(PaperTrade.id))
     )
     norm_status = status_filter.strip().upper()
@@ -77,12 +78,18 @@ def list_trades(
 
 @router.get("/trades/export.csv")
 def download_trades_csv(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     status_filter: str = Query(default="ALL", alias="status"),
     db: Session = Depends(get_db),
 ) -> Response:
     csv_text = export_trades_csv(db, status_filter=status_filter, account=account)
-    filename = "kiran_manual_trades.csv" if account == "manual" else "inside_bar_auto_trades.csv"
+    filename_map = {
+        "manual": "kiran_manual_trades.csv",
+        "momentum": "weekly_momentum_trades.csv",
+        "combined": "combined_10L_trades.csv",
+        "auto": "inside_bar_auto_trades.csv",
+    }
+    filename = filename_map.get(account, "inside_bar_auto_trades.csv")
     return Response(
         content=csv_text,
         media_type="text/csv",
@@ -138,7 +145,7 @@ def remove_trade(trade_id: int, db: Session = Depends(get_db)) -> Response:
     dependencies=[Depends(require_write_key)],
 )
 def run_eod_exits(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual)$"),
     db: Session = Depends(get_db),
 ) -> ProcessEodExitsResponse:
     open_count = len(
@@ -162,7 +169,8 @@ def run_eod_exits(
     dependencies=[Depends(require_write_key)],
 )
 def run_morning_auto_buy(
+    account: str = Query(default="auto", pattern="^(auto|momentum)$"),
     ignore_disabled: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> AutoBuyResponse:
-    return auto_buy_next_open(db, ignore_disabled=ignore_disabled)
+    return auto_buy_next_open(db, ignore_disabled=ignore_disabled, account=account)

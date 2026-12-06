@@ -1,4 +1,4 @@
-"""Screener REST API endpoints."""
+"""Screener REST API endpoints supporting 'inside_bar' and 'momentum' strategies."""
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, select
@@ -19,6 +19,7 @@ from backend.app.services.quote_service import get_live_quotes
 from backend.app.services.scanner_service import (
     compute_current_slot_allocation,
     ensure_portfolio_config,
+    execute_all_scans,
     execute_and_persist_scan,
 )
 
@@ -28,24 +29,27 @@ router = APIRouter(tags=["screener"])
 @router.get("/screener/latest", response_model=LatestScreenerResponse)
 def get_latest_screener(
     include_live_quotes: bool = Query(default=True),
-    account: str = Query(default="manual", pattern="^(auto|manual)$"),
+    strategy: str = Query(default="inside_bar", pattern="^(inside_bar|momentum)$"),
+    account: str | None = Query(default=None, pattern="^(auto|momentum|manual)$"),
     db: Session = Depends(get_db),
 ) -> LatestScreenerResponse:
-    cfg = ensure_portfolio_config(db, account=account)
+    eff_account = account or ("momentum" if strategy == "momentum" else "manual")
+    cfg = ensure_portfolio_config(db, account=eff_account)
     scan = db.scalar(
         select(ScanRun)
+        .where(ScanRun.strategy == strategy)
         .options(selectinload(ScanRun.signals), selectinload(ScanRun.watchlist_items))
         .order_by(desc(ScanRun.bar_date))
         .limit(1)
     )
 
     open_trades = db.scalars(
-        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == account)
+        select(PaperTrade).where(PaperTrade.status == "OPEN", PaperTrade.account == eff_account)
     ).all()
     held_symbols = {t.symbol for t in open_trades}
 
     if scan is None:
-        alloc = compute_current_slot_allocation(db, cfg, account=account)
+        alloc = compute_current_slot_allocation(db, cfg, account=eff_account)
         return LatestScreenerResponse(
             scan=None,
             slot_allocation=alloc,
@@ -60,7 +64,7 @@ def get_latest_screener(
         + list(held_symbols)
     )
     quotes = get_live_quotes(all_symbols) if include_live_quotes and all_symbols else {}
-    alloc = compute_current_slot_allocation(db, cfg, live_quotes=quotes, account=account)
+    alloc = compute_current_slot_allocation(db, cfg, live_quotes=quotes, account=eff_account)
 
     buy_out = []
     for sig in sorted(scan.signals, key=lambda x: x.rank):
@@ -90,10 +94,16 @@ def get_latest_screener(
 
 @router.get("/screener/history", response_model=list[ScanRunOut])
 def get_screener_history(
+    strategy: str = Query(default="inside_bar", pattern="^(inside_bar|momentum)$"),
     limit: int = Query(default=30, ge=1, le=250),
     db: Session = Depends(get_db),
 ) -> list[ScanRunOut]:
-    runs = db.scalars(select(ScanRun).order_by(desc(ScanRun.bar_date)).limit(limit)).all()
+    runs = db.scalars(
+        select(ScanRun)
+        .where(ScanRun.strategy == strategy)
+        .order_by(desc(ScanRun.bar_date))
+        .limit(limit)
+    ).all()
     return [ScanRunOut.model_validate(r) for r in runs]
 
 
@@ -103,13 +113,30 @@ def trigger_scan_run(
     db: Session = Depends(get_db),
 ) -> ScanRunOut:
     req = payload or ScanRunRequest()
-    scan = execute_and_persist_scan(
-        db=db,
-        period=req.period,
-        use_cache=req.use_cache,
-        force=req.force,
-    )
-    process_eod_exits(db, account="auto")
-    record_equity_snapshot(db, snapshot_date=scan.bar_date, breadth_pct=scan.breadth_pct, account="auto")
-    record_equity_snapshot(db, snapshot_date=scan.bar_date, breadth_pct=scan.breadth_pct, account="manual")
-    return ScanRunOut.model_validate(scan)
+    if req.strategy == "all":
+        scans = execute_all_scans(
+            db=db,
+            period=req.period,
+            use_cache=req.use_cache,
+            force=req.force,
+        )
+        primary_scan = scans["inside_bar"]
+    else:
+        primary_scan = execute_and_persist_scan(
+            db=db,
+            period=req.period,
+            use_cache=req.use_cache,
+            force=req.force,
+            strategy=req.strategy,
+        )
+
+    for acc in ("auto", "momentum", "manual"):
+        if acc != "manual":
+            process_eod_exits(db, account=acc)
+        record_equity_snapshot(
+            db,
+            snapshot_date=primary_scan.bar_date,
+            breadth_pct=primary_scan.breadth_pct,
+            account=acc,
+        )
+    return ScanRunOut.model_validate(primary_scan)

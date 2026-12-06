@@ -22,7 +22,7 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 @router.get("/summary", response_model=AnalyticsSummaryResponse)
 def analytics_summary(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     db: Session = Depends(get_db),
 ) -> AnalyticsSummaryResponse:
     return get_analytics_summary(db, account=account)
@@ -30,7 +30,7 @@ def analytics_summary(
 
 @router.get("/monthly", response_model=list[MonthlyAnalyticsRow])
 def analytics_monthly(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     db: Session = Depends(get_db),
 ) -> list[MonthlyAnalyticsRow]:
     return get_monthly_analytics(db, account=account)
@@ -38,7 +38,7 @@ def analytics_monthly(
 
 @router.get("/yearly", response_model=list[YearlyAnalyticsRow])
 def analytics_yearly(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     db: Session = Depends(get_db),
 ) -> list[YearlyAnalyticsRow]:
     return get_yearly_analytics(db, account=account)
@@ -46,7 +46,7 @@ def analytics_yearly(
 
 @router.get("/equity-curve", response_model=list[EquityPointOut])
 def analytics_equity_curve(
-    account: str = Query(default="auto", pattern="^(auto|manual)$"),
+    account: str = Query(default="auto", pattern="^(auto|momentum|manual|combined)$"),
     db: Session = Depends(get_db),
 ) -> list[EquityPointOut]:
     return get_equity_curve(db, account=account)

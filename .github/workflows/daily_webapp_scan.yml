@@ -1,4 +1,4 @@
-name: Daily Webapp Automation Trigger (Backup)
+name: Daily Webapp Automation Trigger (Render / Cloud Cron)
 
 on:
   schedule:
@@ -7,27 +7,58 @@ on:
     # 10:35 UTC = 4:05 PM IST (Mon-Fri EOD screener scan + conservative Target/SL exit check)
     - cron: "35 10 * * 1-5"
   workflow_dispatch:
+    inputs:
+      task:
+        description: "Action to trigger on backend"
+        required: true
+        default: "eod_scan"
+        type: choice
+        options:
+          - eod_scan
+          - morning_auto_buy
 
 jobs:
-  trigger-railway-automation:
+  trigger-backend-automation:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger EOD Scan or Morning Auto-Buy on Railway FastAPI
+      - name: Wake Render backend and trigger scheduled task
         env:
-          BACKEND_URL: ${{ secrets.RAILWAY_BACKEND_URL }}
+          BACKEND_URL: ${{ secrets.BACKEND_URL || secrets.RAILWAY_BACKEND_URL }}
           APP_WRITE_KEY: ${{ secrets.APP_WRITE_KEY }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_TASK: ${{ github.event.inputs.task }}
         run: |
           if [ -z "$BACKEND_URL" ]; then
-            echo "RAILWAY_BACKEND_URL secret not configured; skipping."
+            echo "BACKEND_URL secret not configured; skipping."
             exit 0
           fi
-          if [ "$GITHUB_EVENT_SCHEDULE" = "55 3 * * 1-5" ]; then
-            curl -fsS -X POST "$BACKEND_URL/api/trades/auto-buy" \
+
+          BASE_URL="${BACKEND_URL%/}"
+          echo "Waking backend at $BASE_URL/api/health..."
+          for i in $(seq 1 15); do
+            if curl -fsS --max-time 15 "$BASE_URL/api/health" > /dev/null; then
+              echo "Backend awake on attempt $i."
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "Backend did not respond to /api/health in time."
+              exit 1
+            fi
+            echo "Attempt $i failed (cold start); retrying in 10s..."
+            sleep 10
+          done
+
+          if [ "$MANUAL_TASK" = "morning_auto_buy" ] || [ "$GITHUB_EVENT_SCHEDULE" = "55 3 * * 1-5" ]; then
+            echo "Triggering 9:25 AM morning auto-buy (Inside Bar + Weekly Momentum)..."
+            curl -fsS --max-time 90 -X POST "$BASE_URL/api/trades/auto-buy?account=auto" \
+              -H "X-Write-Key: $APP_WRITE_KEY"
+            echo ""
+            curl -fsS --max-time 90 -X POST "$BASE_URL/api/trades/auto-buy?account=momentum" \
               -H "X-Write-Key: $APP_WRITE_KEY"
           else
-            curl -fsS -X POST "$BACKEND_URL/api/scan/run" \
+            echo "Triggering EOD scan (both strategies) + auto-exits..."
+            curl -fsS --max-time 180 -X POST "$BASE_URL/api/scan/run" \
               -H "Content-Type: application/json" \
               -H "X-Write-Key: $APP_WRITE_KEY" \
-              -d '{"force": false, "period": "2y", "use_cache": false}'
+              -d '{"force": false, "period": "2y", "use_cache": false, "strategy": "all"}'
           fi

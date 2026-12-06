@@ -12,10 +12,10 @@ import { BuyTradeModal } from "../components/BuyTradeModal";
 import { CloseTradeModal } from "../components/CloseTradeModal";
 import { KpiGrid } from "../components/KpiGrid";
 import { OpenPositionsTable } from "../components/OpenPositionsTable";
-import type { AccountType, DashboardSummary, PaperTrade } from "../types/api";
+import type { DashboardSummary, PaperTrade, TradeAccountType } from "../types/api";
 
 interface PortfolioPageProps {
-  account: AccountType;
+  account: TradeAccountType;
   isAuthenticated: boolean;
   onRequireKey: () => void;
   refreshSignal: number;
@@ -28,6 +28,7 @@ export function PortfolioPage({
   refreshSignal,
 }: PortfolioPageProps) {
   const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
+  const [combinedDash, setCombinedDash] = useState<DashboardSummary | null>(null);
   const [openTrades, setOpenTrades] = useState<PaperTrade[]>([]);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
@@ -37,24 +38,34 @@ export function PortfolioPage({
   const [buyModalOpen, setBuyModalOpen] = useState(false);
   const [closingTrade, setClosingTrade] = useState<PaperTrade | null>(null);
 
-  const isAuto = account === "auto";
+  const isBot = account === "auto" || account === "momentum";
+  const isMomentum = account === "momentum";
+
+  const titleLabel =
+    account === "momentum"
+      ? "Weekly Momentum Bot ₹5L"
+      : account === "auto"
+      ? "Inside Bar Bot ₹5L"
+      : "Kiran's Manual Portfolio";
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [dash, trades] = await Promise.all([
+      const [dash, trades, blend] = await Promise.all([
         fetchDashboard(account),
         fetchTrades({ account, status: "OPEN" }),
+        isBot ? fetchDashboard("combined") : Promise.resolve(null),
       ]);
       setDashboard(dash);
       setOpenTrades(trades);
+      setCombinedDash(blend);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load portfolio");
     } finally {
       setLoading(false);
     }
-  }, [account]);
+  }, [account, isBot]);
 
   useEffect(() => {
     void loadData();
@@ -71,7 +82,7 @@ export function PortfolioPage({
     try {
       const res = await processEodExits(account);
       setNotice(
-        `Evaluated ${res.evaluated_open_trades} open positions; ${res.closed_count} hit Target/SL.`
+        `Evaluated ${res.evaluated_open_trades} open positions; ${res.closed_count} hit exit criteria.`
       );
       await loadData();
     } catch (err) {
@@ -89,11 +100,12 @@ export function PortfolioPage({
       onRequireKey();
       return;
     }
+    if (account === "manual") return;
     setAutoBuying(true);
     setError(null);
     setNotice(null);
     try {
-      const res = await runMorningAutoBuy(true);
+      const res = await runMorningAutoBuy(account, true);
       const skipTxt =
         res.skipped.length > 0
           ? ` Skipped: ${res.skipped.map((s) => `${s.symbol} (${s.reason})`).join(", ")}`
@@ -130,9 +142,7 @@ export function PortfolioPage({
   if (loading && !dashboard) {
     return (
       <div className="flex h-64 items-center justify-center rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-obsidian-900">
-        <div className="text-sm font-medium text-orange-500">
-          Loading {isAuto ? "Auto Bot" : "Kiran's"} Portfolio...
-        </div>
+        <div className="text-sm font-medium text-orange-500">Loading {titleLabel}...</div>
       </div>
     );
   }
@@ -150,29 +160,58 @@ export function PortfolioPage({
         </div>
       )}
 
+      {isBot && combinedDash && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-500/30 bg-orange-500/5 px-4 py-3 text-xs dark:bg-orange-500/10">
+          <div className="font-semibold text-zinc-800 dark:text-zinc-200">
+            <span className="text-orange-500">Combined ₹10L 50/50 Blend</span> (Inside Bar ₹5L + Weekly Momentum ₹5L)
+          </div>
+          <div className="flex flex-wrap items-center gap-4 tabular-nums">
+            <span>
+              MTM Equity:{" "}
+              <strong className="text-zinc-900 dark:text-white">
+                ₹{Math.round(combinedDash.mtm_equity).toLocaleString("en-IN")}
+              </strong>
+            </span>
+            <span className={combinedDash.cumulative_return_pct >= 0 ? "font-bold text-emerald-500" : "font-bold text-rose-500"}>
+              {combinedDash.cumulative_return_pct >= 0 ? "+" : ""}
+              {combinedDash.cumulative_return_pct.toFixed(2)}%
+            </span>
+            <span className="text-zinc-500 dark:text-zinc-400">
+              Open Slots: {combinedDash.open_slots} / {combinedDash.max_slots}
+            </span>
+          </div>
+        </div>
+      )}
+
       {dashboard && <KpiGrid dashboard={dashboard} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-zinc-900 dark:text-white">
-            {isAuto ? "Auto Bot Positions" : "Kiran's Manual Positions"} ({openTrades.length})
+            {titleLabel} Positions ({openTrades.length})
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {isAuto
-              ? `Auto-Buy runs Mon–Fri 9:25 AM IST (Top ${dashboard?.config.max_buys_per_day ?? 3}, Gap <= +${dashboard?.config.max_gap_up_pct ?? 2}%). Exits run at 4:05 PM IST.`
-              : "Independent manual paper trading ledger. Click Paper Buy on Screener or Manual Paper Buy here to log trades."}
+            {isMomentum
+              ? `Weekly Auto-Buy runs Mondays 9:25 AM IST from Friday scan (Top ${dashboard?.config.max_buys_per_day ?? 5}/wk into 20 slots, Gap <= +${dashboard?.config.max_gap_up_pct ?? 5}%). Exits at 20% drop from Peak Price.`
+              : account === "auto"
+              ? `Auto-Buy runs Mon–Fri 9:25 AM IST (Top ${dashboard?.config.max_buys_per_day ?? 3}, Gap <= +${dashboard?.config.max_gap_up_pct ?? 2}%). Fixed +20% Target / -10% SL.`
+              : "Independent manual paper trading ledger. Click Paper Buy on either Screener or Manual Paper Buy here."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isAuto && (
+          {isBot && (
             <button
               onClick={handleMorningAutoBuy}
               disabled={autoBuying}
               className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/40 bg-orange-500/10 px-3.5 py-2 text-xs font-semibold text-orange-600 transition hover:bg-orange-500/20 disabled:opacity-50 dark:text-orange-400"
             >
               <Sunrise className="h-3.5 w-3.5" />
-              {autoBuying ? "Checking 9:25 Open..." : "Run 9:25 Auto-Buy"}
+              {autoBuying
+                ? "Checking Open..."
+                : isMomentum
+                ? "Run Momentum Auto-Buy"
+                : "Run 9:25 Auto-Buy"}
             </button>
           )}
 
@@ -196,7 +235,7 @@ export function PortfolioPage({
             className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-semibold text-black shadow-sm transition hover:bg-orange-400"
           >
             <Plus className="h-4 w-4" />
-            {isAuto ? "Manual Override Buy" : "Manual Paper Buy"}
+            Manual Paper Buy
           </button>
         </div>
       </div>
@@ -218,9 +257,10 @@ export function PortfolioPage({
         account={account}
         prefillSignal={null}
         defaultDate={dashboard?.latest_scan?.bar_date ?? new Date().toISOString().slice(0, 10)}
-        slotAllocation={dashboard?.next_slot_allocation ?? 50000}
-        targetPct={dashboard?.config.target_pct ?? 20}
-        slPct={dashboard?.config.sl_pct ?? 10}
+        slotAllocation={dashboard?.next_slot_allocation ?? (isMomentum ? 25000 : 50000)}
+        targetPct={dashboard?.config.target_pct ?? (isMomentum ? 0 : 20)}
+        slPct={dashboard?.config.sl_pct ?? (isMomentum ? 20 : 10)}
+        exitMode={dashboard?.config.exit_mode === "trailing_sl" ? "trailing_sl" : "fixed"}
         onClose={() => setBuyModalOpen(false)}
         onSuccess={() => void loadData()}
         onRequireKey={onRequireKey}

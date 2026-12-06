@@ -15,17 +15,56 @@ from backend.app.schemas import (
     YearlyAnalyticsRow,
 )
 from backend.app.services.portfolio_service import get_portfolio_state
+from backend.app.services.scanner_service import ensure_portfolio_config
 
-BENCHMARK_10Y = BenchmarkMetrics(
-    span="2016-12-05 to 2026-12-04",
-    initial_capital=500_000.0,
-    final_equity=6_785_315.0,
-    cagr_pct=29.81,
-    max_drawdown_pct=-24.75,
-    closed_trades=590,
-    win_rate_pct=49.66,
-    positive_years="9 / 10",
-)
+# Verified 15-Year Survivorship-Free NSE Bhavcopy Dynamic Top-500 Benchmarks (10 bps/side slippage)
+BENCHMARKS_15Y: dict[str, BenchmarkMetrics] = {
+    "auto": BenchmarkMetrics(
+        span="2011-12-05 to 2026-12-04 (15Y NSE Bhavcopy, 10bps)",
+        initial_capital=500_000.0,
+        final_equity=4_568_715.0,
+        cagr_pct=15.89,
+        max_drawdown_pct=-30.21,
+        closed_trades=876,
+        win_rate_pct=43.49,
+        positive_years="11 / 15",
+    ),
+    "momentum": BenchmarkMetrics(
+        span="2011-12-05 to 2026-12-04 (15Y NSE Bhavcopy, 10bps)",
+        initial_capital=500_000.0,
+        final_equity=6_686_819.0,
+        cagr_pct=18.88,
+        max_drawdown_pct=-32.30,
+        closed_trades=857,
+        win_rate_pct=40.80,
+        positive_years="11 / 15",
+    ),
+    "combined": BenchmarkMetrics(
+        span="2011-12-05 to 2026-12-04 (15Y 50/50 Blend, 10bps)",
+        initial_capital=1_000_000.0,
+        final_equity=11_270_196.0,
+        cagr_pct=17.53,
+        max_drawdown_pct=-25.85,
+        closed_trades=1733,
+        win_rate_pct=42.16,
+        positive_years="11 / 15",
+    ),
+}
+BENCHMARK_10Y = BENCHMARKS_15Y["auto"]
+
+
+def _accounts_for_scope(account: str) -> tuple[str, ...]:
+    acc = (account or "auto").strip().lower()
+    if acc == "combined":
+        return ("auto", "momentum")
+    if acc in ("auto", "momentum", "manual"):
+        return (acc,)
+    return ("auto",)
+
+
+def _initial_capital_for_scope(db: Session, account: str) -> float:
+    accs = _accounts_for_scope(account)
+    return sum(float(ensure_portfolio_config(db, account=a).initial_capital) for a in accs)
 
 
 def _compute_max_drawdown(values: list[float]) -> float:
@@ -44,42 +83,92 @@ def _compute_max_drawdown(values: list[float]) -> float:
 
 
 def get_equity_curve(db: Session, account: str = "auto") -> list[EquityPointOut]:
-    """Returns chronological EquitySnapshot series for `account` with running drawdown %."""
+    """Returns chronological EquitySnapshot series for `account` (or 'combined') with running drawdown %."""
+    accs = _accounts_for_scope(account)
     snaps = db.scalars(
         select(EquitySnapshot)
-        .where(EquitySnapshot.account == account)
+        .where(EquitySnapshot.account.in_(accs))
         .order_by(asc(EquitySnapshot.snapshot_date))
     ).all()
     if not snaps:
         return []
 
-    peak = float(snaps[0].total_equity)
-    out: list[EquityPointOut] = []
+    if len(accs) == 1:
+        peak = float(snaps[0].total_equity)
+        out: list[EquityPointOut] = []
+        for s in snaps:
+            eq = float(s.total_equity)
+            if eq > peak:
+                peak = eq
+            dd = ((eq - peak) / peak) * 100.0 if peak > 0 else 0.0
+            out.append(
+                EquityPointOut(
+                    date=s.snapshot_date,
+                    total_equity=round(eq, 2),
+                    cash=round(float(s.cash), 2),
+                    holdings_value=round(float(s.holdings_value), 2),
+                    open_positions_count=int(s.open_positions_count),
+                    realized_pnl_cum=round(float(s.realized_pnl_cum), 2),
+                    drawdown_pct=round(dd, 2),
+                    breadth_pct=round(float(s.breadth_pct), 2) if s.breadth_pct is not None else None,
+                )
+            )
+        return out
+
+    # Combined curve across 'auto' + 'momentum' by date
+    by_date: dict = {}
     for s in snaps:
-        eq = float(s.total_equity)
+        by_date.setdefault(s.snapshot_date, {})[s.account] = s
+
+    sorted_dates = sorted(by_date.keys())
+    last_by_acc: dict[str, EquitySnapshot] = {}
+    default_cap = {a: float(ensure_portfolio_config(db, account=a).initial_capital) for a in accs}
+    merged_points = []
+    for dt in sorted_dates:
+        for a, snap in by_date[dt].items():
+            last_by_acc[a] = snap
+        cash = sum(float(last_by_acc[a].cash) if a in last_by_acc else default_cap[a] for a in accs)
+        holdings = sum(float(last_by_acc[a].holdings_value) if a in last_by_acc else 0.0 for a in accs)
+        total_eq = cash + holdings
+        open_cnt = sum(int(last_by_acc[a].open_positions_count) if a in last_by_acc else 0 for a in accs)
+        realized = sum(float(last_by_acc[a].realized_pnl_cum) if a in last_by_acc else 0.0 for a in accs)
+        br = next((s.breadth_pct for s in by_date[dt].values() if s.breadth_pct is not None), None)
+        merged_points.append((dt, cash, holdings, total_eq, open_cnt, realized, br))
+
+    peak = merged_points[0][3]
+    out = []
+    for dt, cash, holdings, eq, open_cnt, realized, br in merged_points:
         if eq > peak:
             peak = eq
         dd = ((eq - peak) / peak) * 100.0 if peak > 0 else 0.0
         out.append(
             EquityPointOut(
-                date=s.snapshot_date,
+                date=dt,
                 total_equity=round(eq, 2),
-                cash=round(float(s.cash), 2),
-                holdings_value=round(float(s.holdings_value), 2),
-                open_positions_count=int(s.open_positions_count),
-                realized_pnl_cum=round(float(s.realized_pnl_cum), 2),
+                cash=round(cash, 2),
+                holdings_value=round(holdings, 2),
+                open_positions_count=open_cnt,
+                realized_pnl_cum=round(realized, 2),
                 drawdown_pct=round(dd, 2),
-                breadth_pct=round(float(s.breadth_pct), 2) if s.breadth_pct is not None else None,
+                breadth_pct=round(float(br), 2) if br is not None else None,
             )
         )
     return out
 
 
 def get_analytics_summary(db: Session, account: str = "auto") -> AnalyticsSummaryResponse:
-    state = get_portfolio_state(db, account=account)
+    accs = _accounts_for_scope(account)
+    states = [get_portfolio_state(db, account=a) for a in accs]
+    init_cap = sum(float(st.config.initial_capital) for st in states)
+    realized_pnl = round(sum(st.realized_pnl for st in states), 2)
+    unrealized_pnl = round(sum(st.unrealized_pnl for st in states), 2)
+    mtm_equity = round(sum(st.mtm_equity for st in states), 2)
+    open_slots = sum(st.open_slots for st in states)
+    cum_ret_pct = round(((mtm_equity - init_cap) / init_cap) * 100.0, 2) if init_cap > 0 else 0.0
+
     closed = db.scalars(
         select(PaperTrade)
-        .where(PaperTrade.status == "CLOSED", PaperTrade.account == account)
+        .where(PaperTrade.status == "CLOSED", PaperTrade.account.in_(accs))
         .order_by(asc(PaperTrade.exit_date))
     ).all()
 
@@ -99,19 +188,19 @@ def get_analytics_summary(db: Session, account: str = "auto") -> AnalyticsSummar
 
     eq_curve = get_equity_curve(db, account=account)
     if eq_curve:
-        max_dd = _compute_max_drawdown([float(state.config.initial_capital)] + [p.total_equity for p in eq_curve])
+        max_dd = _compute_max_drawdown([init_cap] + [p.total_equity for p in eq_curve])
     else:
-        # Fallback curve across closed trade equity path if snapshots not yet recorded
-        running = float(state.config.initial_capital)
+        running = init_cap
         vals = [running]
         for t in closed:
             running += float(t.realized_pnl or 0.0)
             vals.append(running)
         max_dd = _compute_max_drawdown(vals)
 
+    bench = BENCHMARKS_15Y.get(account, BENCHMARK_10Y)
     return AnalyticsSummaryResponse(
         total_closed_trades=total_closed,
-        open_trades_count=state.open_slots,
+        open_trades_count=open_slots,
         wins=len(wins_list),
         losses=len(losses_list),
         win_rate_pct=win_rate,
@@ -120,23 +209,24 @@ def get_analytics_summary(db: Session, account: str = "auto") -> AnalyticsSummar
         avg_loss_pct=avg_loss,
         profit_factor=pf,
         avg_hold_days=avg_hold,
-        realized_pnl=state.realized_pnl,
-        unrealized_pnl=state.unrealized_pnl,
-        mtm_equity=state.mtm_equity,
-        cumulative_return_pct=state.cumulative_return_pct,
+        realized_pnl=realized_pnl,
+        unrealized_pnl=unrealized_pnl,
+        mtm_equity=mtm_equity,
+        cumulative_return_pct=cum_ret_pct,
         max_drawdown_pct=max_dd,
-        benchmark_10y=BENCHMARK_10Y,
+        benchmark_10y=bench,
     )
 
 
 def get_monthly_analytics(db: Session, account: str = "auto") -> list[MonthlyAnalyticsRow]:
-    """Groups closed trades for `account` by exit YYYY-MM and computes monthly compounded return %."""
-    state = get_portfolio_state(db, live_quotes={}, account=account)
+    """Groups closed trades for `account` (or 'combined') by exit YYYY-MM."""
+    accs = _accounts_for_scope(account)
+    init_cap = _initial_capital_for_scope(db, account)
     closed = db.scalars(
         select(PaperTrade)
         .where(
             PaperTrade.status == "CLOSED",
-            PaperTrade.account == account,
+            PaperTrade.account.in_(accs),
             PaperTrade.exit_date.is_not(None),
         )
         .order_by(asc(PaperTrade.exit_date))
@@ -150,7 +240,7 @@ def get_monthly_analytics(db: Session, account: str = "auto") -> list[MonthlyAna
         by_month.setdefault(ym, []).append(t)
 
     rows: list[MonthlyAnalyticsRow] = []
-    running_equity = float(state.config.initial_capital)
+    running_equity = init_cap
     for ym in sorted(by_month.keys()):
         grp = by_month[ym]
         cnt = len(grp)
@@ -159,7 +249,7 @@ def get_monthly_analytics(db: Session, account: str = "auto") -> list[MonthlyAna
         pnl = round(sum(float(t.realized_pnl or 0.0) for t in grp), 2)
         avg_ret = round(sum(float(t.return_pct or 0.0) for t in grp) / cnt, 2)
         wr = round((wins / cnt) * 100.0, 2)
-        base_eq = running_equity if running_equity > 0 else float(state.config.initial_capital)
+        base_eq = running_equity if running_equity > 0 else init_cap
         m_ret = round((pnl / base_eq) * 100.0, 2) if base_eq > 0 else 0.0
         running_equity += pnl
 
@@ -179,24 +269,21 @@ def get_monthly_analytics(db: Session, account: str = "auto") -> list[MonthlyAna
 
 
 def get_yearly_analytics(db: Session, account: str = "auto") -> list[YearlyAnalyticsRow]:
-    """Groups closed trades and equity snapshots for `account` by calendar year YYYY."""
-    state = get_portfolio_state(db, live_quotes={}, account=account)
+    """Groups closed trades and equity snapshots for `account` (or 'combined') by calendar year."""
+    accs = _accounts_for_scope(account)
+    init_cap = _initial_capital_for_scope(db, account)
     closed = db.scalars(
         select(PaperTrade)
         .where(
             PaperTrade.status == "CLOSED",
-            PaperTrade.account == account,
+            PaperTrade.account.in_(accs),
             PaperTrade.exit_date.is_not(None),
         )
         .order_by(asc(PaperTrade.exit_date))
     ).all()
-    snaps = db.scalars(
-        select(EquitySnapshot)
-        .where(EquitySnapshot.account == account)
-        .order_by(asc(EquitySnapshot.snapshot_date))
-    ).all()
+    eq_curve = get_equity_curve(db, account=account)
 
-    years_set = {t.exit_date.year for t in closed if t.exit_date} | {s.snapshot_date.year for s in snaps}
+    years_set = {t.exit_date.year for t in closed if t.exit_date} | {p.date.year for p in eq_curve}
     if not years_set:
         return []
 
@@ -206,11 +293,11 @@ def get_yearly_analytics(db: Session, account: str = "auto") -> list[YearlyAnaly
             by_year.setdefault(t.exit_date.year, []).append(t)
 
     snaps_by_year: dict[int, list[float]] = {}
-    for s in snaps:
-        snaps_by_year.setdefault(s.snapshot_date.year, []).append(float(s.total_equity))
+    for p in eq_curve:
+        snaps_by_year.setdefault(p.date.year, []).append(float(p.total_equity))
 
     rows: list[YearlyAnalyticsRow] = []
-    running_equity = float(state.config.initial_capital)
+    running_equity = init_cap
     for yr in sorted(years_set):
         grp = by_year.get(yr, [])
         cnt = len(grp)
@@ -219,10 +306,9 @@ def get_yearly_analytics(db: Session, account: str = "auto") -> list[YearlyAnaly
         pnl = round(sum(float(t.realized_pnl or 0.0) for t in grp), 2)
         avg_ret = round(sum(float(t.return_pct or 0.0) for t in grp) / cnt, 2) if cnt else 0.0
         wr = round((wins / cnt) * 100.0, 2) if cnt else 0.0
-        base_eq = running_equity if running_equity > 0 else float(state.config.initial_capital)
+        base_eq = running_equity if running_equity > 0 else init_cap
         yr_ret = round((pnl / base_eq) * 100.0, 2) if base_eq > 0 else 0.0
 
-        # Intra-year Max DD from snapshots if present, else from realized progression
         if yr in snaps_by_year:
             dd = _compute_max_drawdown([base_eq] + snaps_by_year[yr])
         else:
@@ -251,10 +337,11 @@ def get_yearly_analytics(db: Session, account: str = "auto") -> list[YearlyAnaly
 
 
 def export_trades_csv(db: Session, status_filter: str = "ALL", account: str = "auto") -> str:
-    """Serializes paper trades for `account` to CSV text."""
+    """Serializes paper trades for `account` (or 'combined') to CSV text."""
+    accs = _accounts_for_scope(account)
     q = (
         select(PaperTrade)
-        .where(PaperTrade.account == account)
+        .where(PaperTrade.account.in_(accs))
         .order_by(asc(PaperTrade.entry_date), asc(PaperTrade.id))
     )
     if status_filter.upper() in ("OPEN", "CLOSED"):
@@ -266,6 +353,7 @@ def export_trades_csv(db: Session, status_filter: str = "ALL", account: str = "a
     writer.writerow(
         [
             "ID",
+            "Account",
             "Status",
             "Symbol",
             "Company_Name",
@@ -273,8 +361,10 @@ def export_trades_csv(db: Session, status_filter: str = "ALL", account: str = "a
             "Entry_Price",
             "Qty",
             "Invested_Amount",
+            "Exit_Mode",
             "Target_Price",
             "SL_Price",
+            "Peak_Price",
             "Mom_6M_%",
             "Exit_Date",
             "Exit_Price",
@@ -289,6 +379,7 @@ def export_trades_csv(db: Session, status_filter: str = "ALL", account: str = "a
         writer.writerow(
             [
                 t.id,
+                t.account,
                 t.status,
                 t.symbol,
                 t.company_name,
@@ -296,8 +387,10 @@ def export_trades_csv(db: Session, status_filter: str = "ALL", account: str = "a
                 t.entry_price,
                 t.qty,
                 t.invested_amount,
-                t.target_price,
+                t.exit_mode,
+                t.target_price if t.target_price is not None else "",
                 t.sl_price,
+                t.peak_price if t.peak_price is not None else "",
                 t.mom_6m_pct if t.mom_6m_pct is not None else "",
                 t.exit_date.isoformat() if t.exit_date else "",
                 t.exit_price if t.exit_price is not None else "",

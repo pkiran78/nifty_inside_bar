@@ -35,6 +35,7 @@ class ScanRunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    strategy: str = "inside_bar"
     bar_date: date
     ran_at: datetime
     breadth_pct: float
@@ -61,7 +62,7 @@ class BuySignalOut(BaseModel):
     color_pattern: str
     entry_price: float
     live_cmp: Optional[float] = None
-    target_price: float
+    target_price: Optional[float] = None
     sl_price: float
     suggested_qty: int = 0
     mom_6m_pct: float
@@ -112,6 +113,7 @@ class ScanRunRequest(BaseModel):
     force: bool = False
     period: str = Field(default="2y", pattern="^(6mo|1y|2y|5y|10y)$")
     use_cache: bool = False
+    strategy: Literal["inside_bar", "momentum", "all"] = "all"
 
 
 class ScanPipelineOut(BaseModel):
@@ -126,8 +128,10 @@ class PortfolioConfigOut(BaseModel):
     account: str = "auto"
     initial_capital: float
     max_slots: int
+    exit_mode: str = "fixed"
     target_pct: float
     sl_pct: float
+    trail_pct: Optional[float] = None
     min_breadth_pct: float
     min_turnover_cr: float
     auto_trade_enabled: bool = True
@@ -139,17 +143,19 @@ class PortfolioConfigOut(BaseModel):
 class PortfolioConfigUpdate(BaseModel):
     initial_capital: Optional[float] = Field(default=None, gt=0)
     max_slots: Optional[int] = Field(default=None, ge=1, le=50)
-    target_pct: Optional[float] = Field(default=None, gt=0)
+    exit_mode: Optional[Literal["fixed", "trailing_sl"]] = None
+    target_pct: Optional[float] = Field(default=None, ge=0)
     sl_pct: Optional[float] = Field(default=None, gt=0, lt=100)
+    trail_pct: Optional[float] = Field(default=None, gt=0, lt=100)
     min_breadth_pct: Optional[float] = Field(default=None, ge=0, le=100)
     min_turnover_cr: Optional[float] = Field(default=None, ge=0)
     auto_trade_enabled: Optional[bool] = None
-    max_buys_per_day: Optional[int] = Field(default=None, ge=1, le=20)
+    max_buys_per_day: Optional[int] = Field(default=None, ge=1, le=50)
     max_gap_up_pct: Optional[float] = Field(default=None, ge=0, le=50)
 
 
 class PaperTradeBuyRequest(BaseModel):
-    account: Literal["auto", "manual"] = "auto"
+    account: Literal["auto", "momentum", "manual"] = "auto"
     symbol: str = Field(min_length=1, max_length=32)
     company_name: str = Field(default="", max_length=160)
     entry_date: date
@@ -165,7 +171,7 @@ class PaperTradeBuyRequest(BaseModel):
 class PaperTradeCloseRequest(BaseModel):
     exit_date: date
     exit_price: float = Field(gt=0)
-    exit_reason: Literal["TARGET", "TARGET_GAP", "SL", "SL_GAP", "MANUAL"] = "MANUAL"
+    exit_reason: Literal["TARGET", "TARGET_GAP", "SL", "SL_GAP", "TRAIL_SL", "TRAIL_SL_GAP", "MANUAL"] = "MANUAL"
     notes: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -181,8 +187,12 @@ class PaperTradeOut(BaseModel):
     entry_price: float
     qty: int
     invested_amount: float
-    target_price: float
+    exit_mode: str = "fixed"
+    target_price: Optional[float] = None
     sl_price: float
+    trail_pct: Optional[float] = None
+    peak_price: Optional[float] = None
+    last_trail_bar_date: Optional[date] = None
     mom_6m_pct: Optional[float] = None
     setup_date: Optional[date] = None
     scan_signal_id: Optional[int] = None

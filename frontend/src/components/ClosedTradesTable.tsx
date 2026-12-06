@@ -64,6 +64,8 @@ export function ClosedTradesTable({ trades, account = "auto" }: ClosedTradesTabl
             <option value="TARGET_GAP">TARGET_GAP</option>
             <option value="SL">SL</option>
             <option value="SL_GAP">SL_GAP</option>
+            <option value="TRAIL_SL">TRAIL_SL</option>
+            <option value="TRAIL_SL_GAP">TRAIL_SL_GAP</option>
             <option value="MANUAL">MANUAL</option>
           </select>
 
@@ -115,7 +117,7 @@ export function ClosedTradesTable({ trades, account = "auto" }: ClosedTradesTabl
                         className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                           (t.exit_reason || "").startsWith("TARGET")
                             ? "bg-emerald-500/15 text-emerald-500"
-                            : (t.exit_reason || "").startsWith("SL")
+                            : (t.exit_reason || "").includes("SL")
                             ? "bg-rose-500/15 text-rose-500"
                             : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
                         }`}

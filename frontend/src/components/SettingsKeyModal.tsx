@@ -5,7 +5,7 @@ import {
   fetchPortfolioConfig,
   updatePortfolioConfig,
 } from "../api/client";
-import type { AccountType } from "../types/api";
+import type { TradeAccountType } from "../types/api";
 
 interface SettingsKeyModalProps {
   open: boolean;
@@ -20,11 +20,13 @@ export function SettingsKeyModal({
   onSaved,
   onRequireLogin,
 }: SettingsKeyModalProps) {
-  const [configAccount, setConfigAccount] = useState<AccountType>("auto");
+  const [configAccount, setConfigAccount] = useState<TradeAccountType>("auto");
   const [capital, setCapital] = useState("500000");
   const [maxSlots, setMaxSlots] = useState("10");
+  const [exitMode, setExitMode] = useState<"fixed" | "trailing_sl">("fixed");
   const [targetPct, setTargetPct] = useState("20");
   const [slPct, setSlPct] = useState("10");
+  const [trailPct, setTrailPct] = useState("20");
   const [minBreadth, setMinBreadth] = useState("40");
   const [minTurnover, setMinTurnover] = useState("5");
   const [autoTradeEnabled, setAutoTradeEnabled] = useState(true);
@@ -42,8 +44,10 @@ export function SettingsKeyModal({
       .then((cfg) => {
         setCapital(String(cfg.initial_capital));
         setMaxSlots(String(cfg.max_slots));
+        setExitMode(cfg.exit_mode === "trailing_sl" ? "trailing_sl" : "fixed");
         setTargetPct(String(cfg.target_pct));
         setSlPct(String(cfg.sl_pct));
+        setTrailPct(String(cfg.trail_pct ?? cfg.sl_pct ?? 20));
         setMinBreadth(String(cfg.min_breadth_pct));
         setMinTurnover(String(cfg.min_turnover_cr));
         setAutoTradeEnabled(Boolean(cfg.auto_trade_enabled));
@@ -67,20 +71,25 @@ export function SettingsKeyModal({
         {
           initial_capital: Number(capital),
           max_slots: Number(maxSlots),
+          exit_mode: exitMode,
           target_pct: Number(targetPct),
           sl_pct: Number(slPct),
+          trail_pct: exitMode === "trailing_sl" ? Number(trailPct) : undefined,
           min_breadth_pct: Number(minBreadth),
           min_turnover_cr: Number(minTurnover),
-          auto_trade_enabled: configAccount === "auto" ? autoTradeEnabled : false,
+          auto_trade_enabled: configAccount !== "manual" ? autoTradeEnabled : false,
           max_buys_per_day: Number(maxBuysPerDay),
           max_gap_up_pct: Number(maxGapUpPct),
         },
         configAccount
       );
       onSaved();
-      setMsg(
-        `${configAccount === "manual" ? "Kiran's Portfolio" : "Auto Bot"} rules updated.`
-      );
+      const lblMap: Record<TradeAccountType, string> = {
+        auto: "Inside Bar Bot ₹5L",
+        momentum: "Weekly Momentum Bot ₹5L",
+        manual: "Kiran's Portfolio",
+      };
+      setMsg(`${lblMap[configAccount]} rules updated.`);
     } catch (error) {
       if (error instanceof AuthRequiredError) {
         onRequireLogin();
@@ -120,8 +129,9 @@ export function SettingsKeyModal({
             <div className="inline-flex rounded-lg border border-zinc-300 p-0.5 dark:border-zinc-700">
               {(
                 [
-                  ["auto", "Auto Bot"],
-                  ["manual", "Kiran's Portfolio"],
+                  ["auto", "Inside Bar ₹5L"],
+                  ["momentum", "Momentum ₹5L"],
+                  ["manual", "Kiran's Manual"],
                 ] as const
               ).map(([acc, lbl]) => (
                 <button
@@ -163,19 +173,39 @@ export function SettingsKeyModal({
                 className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
               />
             </div>
+            {exitMode === "trailing_sl" ? (
+              <div>
+                <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Trailing SL % (from Peak)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="99"
+                  step="0.5"
+                  value={trailPct}
+                  onChange={(e) => {
+                    setTrailPct(e.target.value);
+                    setSlPct(e.target.value);
+                  }}
+                  className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Target %</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={targetPct}
+                  onChange={(e) => setTargetPct(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
+                />
+              </div>
+            )}
             <div>
-              <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Target %</label>
-              <input
-                type="number"
-                min="1"
-                step="0.5"
-                value={targetPct}
-                onChange={(e) => setTargetPct(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Stoploss %</label>
+              <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                {exitMode === "trailing_sl" ? "Initial SL %" : "Stoploss %"}
+              </label>
               <input
                 type="number"
                 min="1"
@@ -209,14 +239,14 @@ export function SettingsKeyModal({
                 className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
               />
             </div>
-            {configAccount === "auto" && (
+            {configAccount !== "manual" && (
               <>
                 <div>
                   <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Max Buys / Day (9:25 AM)</label>
                   <input
                     type="number"
                     min="1"
-                    max="20"
+                    max="50"
                     value={maxBuysPerDay}
                     onChange={(e) => setMaxBuysPerDay(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-obsidian-950 dark:text-white"
@@ -238,7 +268,7 @@ export function SettingsKeyModal({
             )}
           </div>
 
-          {configAccount === "auto" && (
+          {configAccount !== "manual" && (
             <label className="flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300">
               <input
                 type="checkbox"
@@ -246,7 +276,9 @@ export function SettingsKeyModal({
                 onChange={(e) => setAutoTradeEnabled(e.target.checked)}
                 className="rounded border-zinc-600 accent-orange-500"
               />
-              Enable Automated 9:25 AM IST Paper Buys (Max {maxBuysPerDay}/day, Gap &le; +{maxGapUpPct}%)
+              {configAccount === "momentum"
+                ? `Enable Monday 9:25 AM IST Auto-Buys (Max ${maxBuysPerDay}, Gap <= +${maxGapUpPct}%)`
+                : `Enable Mon-Fri 9:25 AM IST Auto-Buys (Max ${maxBuysPerDay}/day, Gap <= +${maxGapUpPct}%)`}
             </label>
           )}
 

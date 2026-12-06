@@ -23,6 +23,7 @@ IS_SQLITE = DB_URL.startswith("sqlite")
 engine = create_engine(
     DB_URL,
     pool_pre_ping=True,
+    pool_recycle=300,
     connect_args={"check_same_thread": False} if IS_SQLITE else {},
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -33,16 +34,31 @@ class Base(DeclarativeBase):
 
 
 def ensure_schema_migrations() -> None:
-    """Adds new columns safely if an older DB file/schema already exists."""
+    """Adds new columns safely and handles v1->v2 dual-strategy schema upgrade."""
     Base.metadata.create_all(bind=engine)
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
+
+    # Detect v1 database (scan_runs lacked 'strategy'): reset old v1 trades/scans cleanly once and recreate v2 tables
+    if "scan_runs" in tables:
+        scan_cols = {c["name"] for c in inspector.get_columns("scan_runs")}
+        if "strategy" not in scan_cols:
+            with engine.begin() as conn:
+                for tbl in ("paper_trades", "equity_snapshots", "scan_signals", "scan_watchlist", "scan_runs", "portfolio_config"):
+                    if tbl in tables:
+                        conn.execute(text(f"DROP TABLE IF EXISTS {tbl}"))
+            Base.metadata.create_all(bind=engine)
+            return
 
     if "portfolio_config" in tables:
         cols = {c["name"] for c in inspector.get_columns("portfolio_config")}
         stmts: list[str] = []
         if "account" not in cols:
             stmts.append("ALTER TABLE portfolio_config ADD COLUMN account VARCHAR(24) NOT NULL DEFAULT 'auto'")
+        if "exit_mode" not in cols:
+            stmts.append("ALTER TABLE portfolio_config ADD COLUMN exit_mode VARCHAR(24) NOT NULL DEFAULT 'fixed'")
+        if "trail_pct" not in cols:
+            stmts.append("ALTER TABLE portfolio_config ADD COLUMN trail_pct FLOAT")
         if "auto_trade_enabled" not in cols:
             stmts.append("ALTER TABLE portfolio_config ADD COLUMN auto_trade_enabled BOOLEAN NOT NULL DEFAULT TRUE")
         if "max_buys_per_day" not in cols:
@@ -56,51 +72,21 @@ def ensure_schema_migrations() -> None:
 
     if "paper_trades" in tables:
         cols = {c["name"] for c in inspector.get_columns("paper_trades")}
+        stmts = []
         if "account" not in cols:
+            stmts.append("ALTER TABLE paper_trades ADD COLUMN account VARCHAR(24) NOT NULL DEFAULT 'auto'")
+        if "exit_mode" not in cols:
+            stmts.append("ALTER TABLE paper_trades ADD COLUMN exit_mode VARCHAR(24) NOT NULL DEFAULT 'fixed'")
+        if "trail_pct" not in cols:
+            stmts.append("ALTER TABLE paper_trades ADD COLUMN trail_pct FLOAT")
+        if "peak_price" not in cols:
+            stmts.append("ALTER TABLE paper_trades ADD COLUMN peak_price FLOAT")
+        if "last_trail_bar_date" not in cols:
+            stmts.append("ALTER TABLE paper_trades ADD COLUMN last_trail_bar_date DATE")
+        if stmts:
             with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE paper_trades ADD COLUMN account VARCHAR(24) NOT NULL DEFAULT 'auto'"))
-
-    if "equity_snapshots" in tables:
-        cols = {c["name"] for c in inspector.get_columns("equity_snapshots")}
-        if "account" not in cols:
-            with engine.begin() as conn:
-                if IS_SQLITE:
-                    # Recreate table cleanly so composite (account, snapshot_date) constraint replaces old unique snapshot_date
-                    conn.execute(
-                        text(
-                            """
-                            CREATE TABLE equity_snapshots_new (
-                                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                                account VARCHAR(24) NOT NULL DEFAULT 'auto',
-                                snapshot_date DATE NOT NULL,
-                                cash FLOAT NOT NULL,
-                                holdings_value FLOAT NOT NULL,
-                                total_equity FLOAT NOT NULL,
-                                open_positions_count INTEGER NOT NULL DEFAULT 0,
-                                realized_pnl_cum FLOAT NOT NULL DEFAULT 0.0,
-                                breadth_pct FLOAT,
-                                updated_at DATETIME,
-                                CONSTRAINT uq_equity_account_date UNIQUE (account, snapshot_date)
-                            )
-                            """
-                        )
-                    )
-                    conn.execute(
-                        text(
-                            """
-                            INSERT INTO equity_snapshots_new
-                                (id, account, snapshot_date, cash, holdings_value, total_equity,
-                                 open_positions_count, realized_pnl_cum, breadth_pct, updated_at)
-                            SELECT id, 'auto', snapshot_date, cash, holdings_value, total_equity,
-                                   open_positions_count, realized_pnl_cum, breadth_pct, updated_at
-                            FROM equity_snapshots
-                            """
-                        )
-                    )
-                    conn.execute(text("DROP TABLE equity_snapshots"))
-                    conn.execute(text("ALTER TABLE equity_snapshots_new RENAME TO equity_snapshots"))
-                else:
-                    conn.execute(text("ALTER TABLE equity_snapshots ADD COLUMN account VARCHAR(24) NOT NULL DEFAULT 'auto'"))
+                for sql in stmts:
+                    conn.execute(text(sql))
 
 
 def get_db() -> Generator[Session, None, None]:

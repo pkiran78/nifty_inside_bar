@@ -24,31 +24,37 @@ from backend.app.services.portfolio_service import (
     process_eod_exits,
     record_equity_snapshot,
 )
-from backend.app.services.scanner_service import ensure_portfolio_config, execute_and_persist_scan
+from backend.app.services.scanner_service import ensure_portfolio_config, execute_all_scans
 
 logger = logging.getLogger("nifty_inside_bar")
 _scheduler: BackgroundScheduler | None = None
 
 
 def _scheduled_eod_scan() -> None:
-    """Runs automated weekday EOD scan -> EOD exits -> equity snapshot (16:05 IST / 10:35 UTC)."""
+    """Runs automated weekday EOD scans (Inside Bar + Momentum) -> EOD exits -> snapshots (16:05 IST / 10:35 UTC)."""
     db = SessionLocal()
     try:
-        scan = execute_and_persist_scan(
+        scans = execute_all_scans(
             db=db,
             period=settings.scan_period,
             use_cache=False,
             force=True,
         )
-        closed = process_eod_exits(db, account="auto")
-        record_equity_snapshot(db, snapshot_date=scan.bar_date, breadth_pct=scan.breadth_pct, account="auto")
-        record_equity_snapshot(db, snapshot_date=scan.bar_date, breadth_pct=scan.breadth_pct, account="manual")
+        ib_scan = scans["inside_bar"]
+        mom_scan = scans["momentum"]
+        closed_ib = process_eod_exits(db, account="auto")
+        closed_mom = process_eod_exits(db, account="momentum")
+        record_equity_snapshot(db, snapshot_date=ib_scan.bar_date, breadth_pct=ib_scan.breadth_pct, account="auto")
+        record_equity_snapshot(db, snapshot_date=mom_scan.bar_date, breadth_pct=mom_scan.breadth_pct, account="momentum")
+        record_equity_snapshot(db, snapshot_date=ib_scan.bar_date, breadth_pct=ib_scan.breadth_pct, account="manual")
         logger.info(
-            "Scheduled EOD pipeline complete: bar_date=%s buy=%s wl=%s eod_exits=%s",
-            scan.bar_date,
-            scan.buy_count,
-            scan.watchlist_count,
-            len(closed),
+            "Scheduled EOD pipeline complete: bar_date=%s ib_buy=%s ib_wl=%s mom_sig=%s exits=(ib:%s, mom:%s)",
+            ib_scan.bar_date,
+            ib_scan.buy_count,
+            ib_scan.watchlist_count,
+            mom_scan.buy_count,
+            len(closed_ib),
+            len(closed_mom),
         )
     except Exception as exc:
         logger.exception("Scheduled EOD pipeline failed: %s", exc)
@@ -57,11 +63,16 @@ def _scheduled_eod_scan() -> None:
 
 
 def _scheduled_morning_auto_buy() -> None:
-    """Runs automated weekday 9:25 AM IST (03:55 UTC) morning Open auto-buy (Max 3, Gap <= +2%)."""
+    """Runs automated 9:25 AM IST (03:55 UTC) morning Open auto-buys for Inside Bar (Mon-Fri) & Momentum (Mon)."""
     db = SessionLocal()
     try:
-        res = auto_buy_next_open(db)
-        logger.info("Scheduled morning auto-buy complete: %s", res.status_message)
+        res_ib = auto_buy_next_open(db, account="auto")
+        res_mom = auto_buy_next_open(db, account="momentum")
+        logger.info(
+            "Scheduled morning auto-buy complete: inside_bar=[%s] | momentum=[%s]",
+            res_ib.status_message,
+            res_mom.status_message,
+        )
     except Exception as exc:
         logger.exception("Scheduled morning auto-buy failed: %s", exc)
     finally:
@@ -74,6 +85,7 @@ async def lifespan(_app: FastAPI):
     ensure_schema_migrations()
     with SessionLocal() as db:
         ensure_portfolio_config(db, account="auto")
+        ensure_portfolio_config(db, account="momentum")
         ensure_portfolio_config(db, account="manual")
 
     if settings.enable_scheduler:

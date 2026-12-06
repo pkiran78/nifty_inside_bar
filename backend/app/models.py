@@ -14,7 +14,7 @@ def _utcnow() -> datetime:
 
 
 class PortfolioConfig(Base):
-    """Configuration governing paper portfolio rules per account ('auto' or 'manual')."""
+    """Configuration governing paper portfolio rules per account ('auto', 'momentum', or 'manual')."""
 
     __tablename__ = "portfolio_config"
 
@@ -22,8 +22,10 @@ class PortfolioConfig(Base):
     account: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False, default="auto")
     initial_capital: Mapped[float] = mapped_column(Float, nullable=False, default=500_000.0)
     max_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    exit_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="fixed")  # fixed | trailing_sl
     target_pct: Mapped[float] = mapped_column(Float, nullable=False, default=20.0)
     sl_pct: Mapped[float] = mapped_column(Float, nullable=False, default=10.0)
+    trail_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     min_breadth_pct: Mapped[float] = mapped_column(Float, nullable=False, default=40.0)
     min_turnover_cr: Mapped[float] = mapped_column(Float, nullable=False, default=5.0)
     auto_trade_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -33,12 +35,14 @@ class PortfolioConfig(Base):
 
 
 class ScanRun(Base):
-    """One persisted EOD scan execution per NSE trading date."""
+    """One persisted EOD scan execution per (strategy, trading date)."""
 
     __tablename__ = "scan_runs"
+    __table_args__ = (UniqueConstraint("strategy", "bar_date", name="uq_scan_strategy_date"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    bar_date: Mapped[date] = mapped_column(Date, unique=True, index=True, nullable=False)
+    strategy: Mapped[str] = mapped_column(String(24), index=True, nullable=False, default="inside_bar")
+    bar_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     breadth_pct: Mapped[float] = mapped_column(Float, nullable=False)
     above_sma50_count: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -73,7 +77,7 @@ class ScanSignal(Base):
     days_to_breakout: Mapped[int] = mapped_column(Integer, nullable=False)
     color_pattern: Mapped[str] = mapped_column(String(16), nullable=False)
     entry_price: Mapped[float] = mapped_column(Float, nullable=False)
-    target_price: Mapped[float] = mapped_column(Float, nullable=False)
+    target_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sl_price: Mapped[float] = mapped_column(Float, nullable=False)
     mom_6m_pct: Mapped[float] = mapped_column(Float, nullable=False)
     avg_turnover_cr: Mapped[float] = mapped_column(Float, nullable=False)
@@ -130,8 +134,12 @@ class PaperTrade(Base):
     entry_price: Mapped[float] = mapped_column(Float, nullable=False)
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
     invested_amount: Mapped[float] = mapped_column(Float, nullable=False)
-    target_price: Mapped[float] = mapped_column(Float, nullable=False)
+    exit_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="fixed")  # fixed | trailing_sl
+    target_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sl_price: Mapped[float] = mapped_column(Float, nullable=False)
+    trail_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    peak_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    last_trail_bar_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True, default=None)
     mom_6m_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     setup_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     scan_signal_id: Mapped[Optional[int]] = mapped_column(

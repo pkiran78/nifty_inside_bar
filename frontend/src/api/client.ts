@@ -12,6 +12,8 @@ import type {
   PortfolioConfig,
   ProcessEodExitsResponse,
   ScanRun,
+  StrategyType,
+  TradeAccountType,
   YearlyAnalyticsRow,
 } from "../types/api";
 
@@ -90,21 +92,32 @@ export function logoutUser(): void {
 
 export function fetchLatestScreener(
   includeLiveQuotes = true,
-  account: AccountType = "manual"
+  strategy: StrategyType = "inside_bar",
+  account?: TradeAccountType
 ): Promise<LatestScreenerResponse> {
-  return request<LatestScreenerResponse>(
-    `/api/screener/latest?include_live_quotes=${includeLiveQuotes}&account=${account}`
-  );
+  const qs = new URLSearchParams({
+    include_live_quotes: String(includeLiveQuotes),
+    strategy,
+  });
+  if (account) qs.set("account", account);
+  return request<LatestScreenerResponse>(`/api/screener/latest?${qs.toString()}`);
 }
 
-export function fetchScanHistory(limit = 15): Promise<ScanRun[]> {
-  return request<ScanRun[]>(`/api/screener/history?limit=${limit}`);
+export function fetchScanHistory(
+  strategy: StrategyType = "inside_bar",
+  limit = 15
+): Promise<ScanRun[]> {
+  return request<ScanRun[]>(`/api/screener/history?strategy=${strategy}&limit=${limit}`);
 }
 
-export function triggerEodScan(force = true, useCache = false): Promise<ScanRun> {
+export function triggerEodScan(
+  force = true,
+  useCache = false,
+  strategy: StrategyType | "all" = "all"
+): Promise<ScanRun> {
   return request<ScanRun>("/api/scan/run", {
     method: "POST",
-    body: JSON.stringify({ force, period: "2y", use_cache: useCache }),
+    body: JSON.stringify({ force, period: "2y", use_cache: useCache, strategy }),
   });
 }
 
@@ -130,7 +143,7 @@ export function fetchTrades(params?: {
 }
 
 export function buyPaperTrade(payload: {
-  account?: AccountType;
+  account?: TradeAccountType;
   symbol: string;
   company_name?: string;
   entry_date: string;
@@ -153,7 +166,7 @@ export function closePaperTrade(
   payload: {
     exit_date: string;
     exit_price: number;
-    exit_reason: "TARGET" | "TARGET_GAP" | "SL" | "SL_GAP" | "MANUAL";
+    exit_reason: "TARGET" | "TARGET_GAP" | "SL" | "SL_GAP" | "TRAIL_SL" | "TRAIL_SL_GAP" | "MANUAL";
     notes?: string;
   }
 ): Promise<PaperTrade> {
@@ -167,16 +180,22 @@ export function deletePaperTrade(tradeId: number): Promise<void> {
   return request<void>(`/api/trades/${tradeId}`, { method: "DELETE" });
 }
 
-export function processEodExits(account: AccountType = "auto"): Promise<ProcessEodExitsResponse> {
+export function processEodExits(account: TradeAccountType = "auto"): Promise<ProcessEodExitsResponse> {
   return request<ProcessEodExitsResponse>(`/api/trades/process-eod-exits?account=${account}`, {
     method: "POST",
   });
 }
 
-export function runMorningAutoBuy(ignoreDisabled = true): Promise<AutoBuyResponse> {
-  return request<AutoBuyResponse>(`/api/trades/auto-buy?ignore_disabled=${ignoreDisabled}`, {
-    method: "POST",
-  });
+export function runMorningAutoBuy(
+  account: "auto" | "momentum" = "auto",
+  ignoreDisabled = true
+): Promise<AutoBuyResponse> {
+  return request<AutoBuyResponse>(
+    `/api/trades/auto-buy?account=${account}&ignore_disabled=${ignoreDisabled}`,
+    {
+      method: "POST",
+    }
+  );
 }
 
 export function fetchPortfolioConfig(account: AccountType = "auto"): Promise<PortfolioConfig> {

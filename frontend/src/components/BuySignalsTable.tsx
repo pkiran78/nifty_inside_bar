@@ -1,13 +1,20 @@
 import { ArrowUpRight } from "lucide-react";
-import type { BuySignal } from "../types/api";
+import type { BuySignal, StrategyType } from "../types/api";
 
 interface BuySignalsTableProps {
   signals: BuySignal[];
+  strategy?: StrategyType;
   regimeStatus?: "BULLISH" | "BEARISH";
   onBuySignal?: (signal: BuySignal) => void;
 }
 
-export function BuySignalsTable({ signals, regimeStatus, onBuySignal }: BuySignalsTableProps) {
+export function BuySignalsTable({
+  signals,
+  strategy = "inside_bar",
+  regimeStatus,
+  onBuySignal,
+}: BuySignalsTableProps) {
+  const isMomentum = strategy === "momentum";
   if (regimeStatus === "BEARISH") {
     return (
       <div className="rounded-2xl border border-rose-500/30 bg-white p-8 text-center dark:bg-obsidian-900">
@@ -21,7 +28,9 @@ export function BuySignalsTable({ signals, regimeStatus, onBuySignal }: BuySigna
   if (signals.length === 0) {
     return (
       <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-obsidian-900 dark:text-zinc-400">
-        No qualifying Inside Bar breakouts confirmed on the latest bar. Check the Pending Watchlist tab.
+        {isMomentum
+          ? "No qualifying Nifty 500 momentum leaders found on the latest bar."
+          : "No qualifying Inside Bar breakouts confirmed on the latest bar. Check the Pending Watchlist tab."}
       </div>
     );
   }
@@ -36,13 +45,13 @@ export function BuySignalsTable({ signals, regimeStatus, onBuySignal }: BuySigna
               <th className="px-4 py-3 text-left">Stock</th>
               <th className="px-4 py-3 text-right">Entry (₹)</th>
               <th className="px-4 py-3 text-right">Live CMP</th>
-              <th className="px-4 py-3 text-right">Target (+20%)</th>
-              <th className="px-4 py-3 text-right">SL (-10%)</th>
+              <th className="px-4 py-3 text-right">{isMomentum ? "Target" : "Target (+20%)"}</th>
+              <th className="px-4 py-3 text-right">{isMomentum ? "Init Trail SL (-20%)" : "SL (-10%)"}</th>
               <th className="px-4 py-3 text-right">Qty</th>
               <th className="px-4 py-3 text-right">6M Mom</th>
               <th className="px-4 py-3 text-right">&gt;50-SMA</th>
               <th className="px-4 py-3 text-right">Turnover</th>
-              <th className="px-4 py-3 text-left">Setup</th>
+              <th className="px-4 py-3 text-left">{isMomentum ? "50-SMA" : "Setup"}</th>
               {onBuySignal && <th className="px-4 py-3 text-right">Action</th>}
             </tr>
           </thead>
@@ -81,7 +90,9 @@ export function BuySignalsTable({ signals, regimeStatus, onBuySignal }: BuySigna
                     ₹{(sig.live_cmp ?? sig.entry_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </td>
                   <td className="px-4 py-3 text-right font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                    ₹{sig.target_price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {sig.target_price != null
+                      ? `₹${sig.target_price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                      : "Trail 20%"}
                   </td>
                   <td className="px-4 py-3 text-right font-medium tabular-nums text-rose-600 dark:text-rose-400">
                     ₹{sig.sl_price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
@@ -99,10 +110,16 @@ export function BuySignalsTable({ signals, regimeStatus, onBuySignal }: BuySigna
                     ₹{sig.avg_turnover_cr.toFixed(1)} Cr
                   </td>
                   <td className="px-4 py-3 text-xs text-zinc-500 dark:text-zinc-400">
-                    <div>{sig.setup_date}</div>
-                    <div>
-                      {sig.days_to_breakout}d &middot; {sig.color_pattern}
-                    </div>
+                    {isMomentum ? (
+                      <div>₹{sig.sma_50.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</div>
+                    ) : (
+                      <>
+                        <div>{sig.setup_date}</div>
+                        <div>
+                          {sig.days_to_breakout}d &middot; {sig.color_pattern}
+                        </div>
+                      </>
+                    )}
                   </td>
                   {onBuySignal && (
                     <td className="px-4 py-3 text-right">

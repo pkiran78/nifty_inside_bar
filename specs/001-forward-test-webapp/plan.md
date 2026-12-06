@@ -19,7 +19,7 @@ Full-stack web application hosted on **Vercel (React + TypeScript)** and **Railw
 | **Authentication** | HMAC-SHA256 Bearer tokens (`auth.py`) + `X-Write-Key` | Fail-closed write guard (`POST`, `PATCH`, `DELETE`): `POST /api/auth/login` verifies `AUTH_USERNAME`/`AUTH_PASSWORD` and issues `7`-day Bearer token; `X-Write-Key` kept for GitHub Actions cron |
 | **Market Data & Quotes** | `yfinance` (`auto_adjust=False`) | Daily EOD 500-ticker scan + `9:25 AM` morning `Open` fetcher (`_fetch_todays_open_prices`) + 60s TTL batch quote cache (`get_live_quotes`) |
 | **Dual Scheduling** | `APScheduler` (`BackgroundScheduler`) + `.github/workflows/daily_webapp_scan.yml` | `09:25 IST` (`03:55 UTC`) Mon–Fri morning auto-buy (`Max 3`, `Gap <= +2%`); `16:05 IST` (`10:35 UTC`) Mon–Fri EOD scan + auto-bot EOD exits + equity snapshots |
-| **Backend Hosting** | **Railway** | Repo root Docker context using `backend/Dockerfile` (`PYTHONPATH=/app`), Railway Managed PostgreSQL, env vars (`DATABASE_URL`, `AUTH_USERNAME`, `AUTH_PASSWORD`, `AUTH_SECRET_KEY`, `APP_WRITE_KEY`, `CORS_ORIGINS`, `ENABLE_SCHEDULER`) |
+| **Backend Hosting** | **Render Free Web Service** *(or Railway)* | Repo root Docker context using `backend/Dockerfile` (`PYTHONPATH=/app`), env vars (`DATABASE_URL`, `AUTH_USERNAME`, `AUTH_PASSWORD`, `AUTH_SECRET_KEY`, `APP_WRITE_KEY`, `CORS_ORIGINS`, `ENABLE_SCHEDULER`) |
 | **Frontend Stack** | **React 18** + **TypeScript** + **Vite** + **Tailwind CSS** + **Recharts** + `lucide-react` | Obsidian **Black & Orange** dark default (`darkMode: "class"`) + top-bar Dark/Light theme toggle; Bearer session storage & auto-login prompt |
 | **Frontend Hosting** | **Vercel** | Root directory `frontend/`, `npm run build` (`dist/`), SPA rewrite in `frontend/vercel.json`, `VITE_API_URL` env var |
 | **Testing** | `pytest` (`12` tests across `6` test files) + `tsc -b && vite build` | Tests screener parity, dual-account isolation, morning auto-buy (`Gap <= +2%`, `Max 3/d`, holiday/regime/idempotency), conservative EOD exits, MoM/YoY math, and Bearer/`X-Write-Key`/fail-closed auth |
@@ -127,19 +127,20 @@ nifty_inside_bar/
 
 ## 5. Deployment & Environment Variables
 
-### Railway (`backend`)
+### Render (`backend`) + Neon (`database`)
+- **Database**: Neon.tech free PostgreSQL (`sslmode=require`, `pool_recycle=300`)
 - **Root Directory**: `/` (empty — Docker context at repo root)
 - **Dockerfile Path**: `backend/Dockerfile`
 - **Env Vars**:
-  - `DATABASE_URL`: `${{Postgres.DATABASE_URL}}`
+  - `DATABASE_URL`: Neon PostgreSQL connection string
   - `AUTH_USERNAME`: owner login username (default `kiran`)
   - `AUTH_PASSWORD`: owner login password
   - `AUTH_SECRET_KEY`: 32+ char random signing secret
-  - `APP_WRITE_KEY`: secret for GitHub Actions backup cron
+  - `APP_WRITE_KEY`: secret for GitHub Actions cron trigger (`BACKEND_URL` + `APP_WRITE_KEY`)
   - `CORS_ORIGINS`: `https://<your-project>.vercel.app,http://localhost:5173`
-  - `ENABLE_SCHEDULER`: `true`
+  - `ENABLE_SCHEDULER`: `false` on Render Free (GitHub Actions wakes `/api/health` and triggers `9:25 AM` & `4:05 PM` jobs)
 
 ### Vercel (`frontend`)
 - **Root Directory**: `frontend`
 - **Framework Preset**: Vite (`npm run build` → `dist`)
-- **Env Var**: `VITE_API_URL` = `https://<your-backend>.up.railway.app`
+- **Env Var**: `VITE_API_URL` = `https://<your-service>.onrender.com`
