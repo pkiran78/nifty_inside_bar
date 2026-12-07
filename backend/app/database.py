@@ -88,6 +88,19 @@ def ensure_schema_migrations() -> None:
                 for sql in stmts:
                     conn.execute(text(sql))
 
+    # One-time migration: turn off the 40% market breadth gate default (set min_breadth_pct=0.0 once)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS schema_meta (key VARCHAR(64) PRIMARY KEY)"))
+        done = conn.execute(
+            text("SELECT 1 FROM schema_meta WHERE key = 'breadth_gate_off_v1'")
+        ).scalar()
+        if not done:
+            if "portfolio_config" in set(inspect(conn).get_table_names()):
+                conn.execute(
+                    text("UPDATE portfolio_config SET min_breadth_pct = 0.0 WHERE min_breadth_pct = 40.0")
+                )
+            conn.execute(text("INSERT INTO schema_meta (key) VALUES ('breadth_gate_off_v1')"))
+
 
 def get_db() -> Generator[Session, None, None]:
     """Yields a transactional DB session per request."""

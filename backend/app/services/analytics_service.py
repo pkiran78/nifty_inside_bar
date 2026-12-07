@@ -17,37 +17,37 @@ from backend.app.schemas import (
 from backend.app.services.portfolio_service import get_portfolio_state
 from backend.app.services.scanner_service import ensure_portfolio_config
 
-# Verified 15-Year Survivorship-Free NSE Bhavcopy Dynamic Top-500 Benchmarks (10 bps/side slippage)
+# Verified 15-Year Survivorship-Free NSE Bhavcopy Dynamic Top-500 Benchmarks (Breadth Gate OFF, 10 bps/side slippage)
 BENCHMARKS_15Y: dict[str, BenchmarkMetrics] = {
     "auto": BenchmarkMetrics(
         span="2011-12-05 to 2026-12-04 (15Y NSE Bhavcopy, 10bps)",
         initial_capital=500_000.0,
-        final_equity=4_568_715.0,
-        cagr_pct=15.89,
-        max_drawdown_pct=-30.21,
-        closed_trades=876,
-        win_rate_pct=43.49,
+        final_equity=7_864_482.0,
+        cagr_pct=20.17,
+        max_drawdown_pct=-26.27,
+        closed_trades=968,
+        win_rate_pct=44.63,
         positive_years="11 / 15",
     ),
     "momentum": BenchmarkMetrics(
         span="2011-12-05 to 2026-12-04 (15Y NSE Bhavcopy, 10bps)",
         initial_capital=500_000.0,
-        final_equity=6_686_819.0,
-        cagr_pct=18.88,
-        max_drawdown_pct=-32.30,
-        closed_trades=857,
-        win_rate_pct=40.80,
-        positive_years="11 / 15",
+        final_equity=9_990_825.0,
+        cagr_pct=22.10,
+        max_drawdown_pct=-32.10,
+        closed_trades=926,
+        win_rate_pct=42.12,
+        positive_years="12 / 15",
     ),
     "combined": BenchmarkMetrics(
         span="2011-12-05 to 2026-12-04 (15Y 50/50 Blend, 10bps)",
         initial_capital=1_000_000.0,
-        final_equity=11_270_196.0,
-        cagr_pct=17.53,
-        max_drawdown_pct=-25.85,
-        closed_trades=1733,
-        win_rate_pct=42.16,
-        positive_years="11 / 15",
+        final_equity=17_855_307.0,
+        cagr_pct=21.19,
+        max_drawdown_pct=-27.20,
+        closed_trades=1894,
+        win_rate_pct=43.40,
+        positive_years="12 / 15",
     ),
 }
 BENCHMARK_10Y = BENCHMARKS_15Y["auto"]

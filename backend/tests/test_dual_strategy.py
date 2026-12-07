@@ -75,6 +75,7 @@ def test_account_configs_and_dual_scan_persistence(dual_env):
         assert cfg_mom.trail_pct == 20.0
         assert cfg_mom.auto_trade_enabled is True
         assert cfg_mom.max_buys_per_day == 5
+        assert cfg_mom.min_breadth_pct == 0.0
         assert cfg_mom.max_gap_up_pct == 5.0
 
         assert cfg_man.initial_capital == 500_000.0
@@ -189,12 +190,12 @@ def test_build_momentum_signals_df_ranking_and_filters():
         ]
     )
 
-    sig_df = build_momentum_signals_df(df, meta, breadth_pct=55.0)
+    sig_df = build_momentum_signals_df(df, meta, breadth_pct=25.0)
     assert list(sig_df["Symbol"]) == ["FAST", "SLOW"]
     assert sig_df.iloc[0]["Mom_6M_%"] > sig_df.iloc[1]["Mom_6M_%"]
     assert sig_df.iloc[0]["SL_Price"] == round(float(fast[-1]) * 0.80, 2)
 
-    risk_off_df = build_momentum_signals_df(df, meta, breadth_pct=39.5)
+    risk_off_df = build_momentum_signals_df(df, meta, breadth_pct=39.5, min_breadth=40.0)
     assert risk_off_df.empty
 
 
@@ -471,7 +472,7 @@ def test_combined_dashboard_and_analytics_exclude_manual(dual_env, monkeypatch):
 
     ana_sum = client.get("/api/analytics/summary?account=combined")
     assert ana_sum.status_code == 200
-    assert ana_sum.json()["benchmark_10y"]["cagr_pct"] == 17.53
+    assert ana_sum.json()["benchmark_10y"]["cagr_pct"] == 21.19
     assert ana_sum.json()["realized_pnl"] == 10_000.0
     assert ana_sum.json()["mtm_equity"] == 1_011_000.0
 
@@ -556,3 +557,28 @@ def test_async_scan_start_and_root_endpoint(dual_env, monkeypatch):
     assert st1.json()["running"] is False
     assert st1.json()["status"] == "COMPLETED"
     assert st1.json()["bar_date"] == "2026-12-04"
+
+
+def test_breadth_gate_off_migration_runs_once(tmp_path, monkeypatch):
+    from backend.app.models import PortfolioConfig
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'mig_breadth.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+    with Sess() as db:
+        db.add(PortfolioConfig(account="auto", min_breadth_pct=40.0))
+        db.commit()
+
+    monkeypatch.setattr(db_mod, "engine", eng)
+    db_mod.ensure_schema_migrations()
+    with Sess() as db:
+        val = db.execute(text("SELECT min_breadth_pct FROM portfolio_config WHERE account='auto'")).scalar()
+        assert val == 0.0
+
+    # If user explicitly sets it back to 40.0 later, re-running migration must NOT overwrite it again
+    with eng.begin() as conn:
+        conn.execute(text("UPDATE portfolio_config SET min_breadth_pct = 40.0 WHERE account='auto'"))
+    db_mod.ensure_schema_migrations()
+    with Sess() as db:
+        val2 = db.execute(text("SELECT min_breadth_pct FROM portfolio_config WHERE account='auto'")).scalar()
+        assert val2 == 40.0

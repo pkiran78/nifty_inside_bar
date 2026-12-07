@@ -81,8 +81,8 @@ export function RegimeBanner({
               Market Breadth (&gt; 50-SMA):{" "}
               <strong className="text-zinc-900 dark:text-white">{scan.breadth_pct.toFixed(2)}%</strong>{" "}
               <span className="text-xs">
-                ({scan.above_sma50_count}/{scan.total_valid_count} stocks above 50-SMA; gate &gt;{" "}
-                {minBreadthPct}%)
+                ({scan.above_sma50_count}/{scan.total_valid_count} stocks above 50-SMA;{" "}
+                {minBreadthPct <= 0 ? "gate OFF — stock > 50-SMA only" : `gate > ${minBreadthPct}%`})
               </span>
             </p>
           </div>

@@ -99,7 +99,7 @@ export function ScreenerPage({
       <RegimeBanner
         scan={data?.scan ?? null}
         slotAllocation={data?.slot_allocation ?? (isMomentum ? 25000 : 50000)}
-        minBreadthPct={data?.min_breadth_pct ?? 40}
+        minBreadthPct={data?.min_breadth_pct ?? 0}
         refreshing={refreshing}
         onRefreshScan={handleRefreshScan}
       />

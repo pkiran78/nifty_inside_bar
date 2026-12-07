@@ -162,7 +162,7 @@ def open_paper_trade(db: Session, req: PaperTradeBuyRequest) -> PaperTrade:
 
     invested = round(float(req.entry_price) * int(req.qty), 2)
 
-    if not req.allow_regime_override:
+    if not req.allow_regime_override and float(cfg.min_breadth_pct) > 0:
         if state.latest_scan is not None and float(state.latest_scan.breadth_pct) <= float(cfg.min_breadth_pct):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -593,7 +593,7 @@ def auto_buy_next_open(
             status_message=f"Latest scan ({latest_scan.bar_date}) is not prior to {trade_dt}; skipping.",
         )
 
-    if float(latest_scan.breadth_pct) <= float(cfg.min_breadth_pct):
+    if float(cfg.min_breadth_pct) > 0 and float(latest_scan.breadth_pct) <= float(cfg.min_breadth_pct):
         return AutoBuyResponse(
             trade_date=trade_dt,
             scan_bar_date=latest_scan.bar_date,

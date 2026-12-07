@@ -72,14 +72,14 @@ def test_scanner_parity_with_cached_parquet(test_db):
     bo = detect_inside_bar_breakouts(
         trimmed, meta, min_volume=100_000, min_price=100.0, max_window=3, invalidate_on="low", dedupe_breakouts=True, side="bullish"
     )
-    exp_buys = build_buy_signals_table(bo, capital=500_000.0, max_slots=10, target_pct=20.0, sl_pct=10.0, min_turnover_cr=5.0, min_breadth=40.0)
+    exp_buys = build_buy_signals_table(bo, capital=500_000.0, max_slots=10, target_pct=20.0, sl_pct=10.0, min_turnover_cr=5.0, min_breadth=0.0)
     exp_buys = exp_buys[exp_buys["Breakout_Date"] == expected_date] if not exp_buys.empty else exp_buys
     exp_wl = find_pending_watchlist(trimmed, meta, min_volume=100_000, min_price=100.0, min_turnover_cr=5.0, max_window=3)
 
     scan = execute_and_persist_scan(test_db, period="2y", use_cache=True, force=True)
     assert scan.bar_date.strftime("%Y-%m-%d") == expected_date
     assert scan.breadth_pct == exp_breadth
-    assert scan.regime_status == ("BULLISH" if exp_breadth > 40.0 else "BEARISH")
+    assert scan.regime_status == "BULLISH"
     assert scan.buy_count == len(exp_buys)
     assert scan.watchlist_count == len(exp_wl)
 

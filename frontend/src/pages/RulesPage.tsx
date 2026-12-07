@@ -1,6 +1,6 @@
 const INSIDE_BAR_RULES = [
   ["1. Capital & Slots", "₹5,00,000 allocation (50% of ₹10L Blend), max 10 slots (10% of sleeve equity each)."],
-  ["2. Market Regime Gate", "Market Breadth (% of Nifty 500 > 50-SMA) must be > 40.0%. Below 40%, hold cash and skip new entries."],
+  ["2. Trend Protection", "Market Breadth gate OFF (0%): relies naturally on each stock's own Close > 50-day SMA (+20.17% CAGR / -26.27% DD vs 15.92% with >40% gate)."],
   ["3. Inside Bar Setup", "High[t] < High[t-1] (Mother_High), Low[t] > Low[t-1] (Mother_Low), Volume[t] > 100,000, Close[t] > ₹100."],
   ["4. 1–3 Day Breakout", "Enter when Close[t+k] > Mother_High (k = 1..3). Setup cancels if Low < Mother_Low first."],
   ["5. Trend & Liquidity", "Breakout Close > 50-day SMA and 20-day Average Daily Turnover > ₹5 Cr."],
@@ -10,16 +10,16 @@ const INSIDE_BAR_RULES = [
 
 const MOMENTUM_RULES = [
   ["1. Capital & Slots", "₹5,00,000 allocation (50% of ₹10L Blend), max 20 slots (5% of sleeve equity each) for lower luck sensitivity."],
-  ["2. Market Regime Gate", "Market Breadth (% of Nifty 500 > 50-SMA) must be > 40.0%. Below 40%, hold cash and skip new buys."],
+  ["2. Trend Protection", "Market Breadth gate OFF (0%): relies naturally on each stock's own Close > 50-day SMA (+22.10% CAGR / -32.10% DD)."],
   ["3. Stock Filters", "Close > 50-day SMA, 20-day Average Daily Turnover > ₹5 Cr, Close > ₹100, Volume > 100,000."],
   ["4. Ranking & Schedule", "Rank qualifying stocks by 6-Month Return (Mom_6M_%) descending. Weekly Auto-Buy runs Mondays 9:25 AM IST from Friday scan (Max 5/Monday to stagger 20 slots over 4 weeks; Gap <= +5%)."],
   ["5. Trailing Stoploss", "No fixed profit target. Exit only when price falls 20% below its highest price since entry (Peak_Price * 0.80), ratcheted daily EOD."],
 ];
 
 const BENCHMARKS_15Y = [
-  ["50/50 All-Weather Blend (₹10L)", "17.53% Net CAGR", "-25.85%", "1.11", "11 / 15"],
-  ["Weekly 20-Slot Momentum (₹5L)", "18.88% Net CAGR", "-32.30%", "1.07", "11 / 15"],
-  ["Inside Bar +20% / -10% (₹5L)", "15.89% Net CAGR", "-30.21%", "1.00", "11 / 15"],
+  ["50/50 All-Weather Blend (₹10L)", "21.19% Net CAGR", "-27.20%", "1.20+", "12 / 15"],
+  ["Weekly 20-Slot Momentum (₹5L)", "22.10% Net CAGR", "-32.10%", "1.18", "12 / 15"],
+  ["Inside Bar +20% / -10% (₹5L)", "20.17% Net CAGR", "-26.27%", "1.20", "11 / 15"],
 ];
 
 export function RulesPage() {

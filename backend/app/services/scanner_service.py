@@ -47,7 +47,7 @@ def ensure_portfolio_config(db: Session, account: str = "auto") -> PortfolioConf
                 target_pct=0.0,
                 sl_pct=20.0,
                 trail_pct=20.0,
-                min_breadth_pct=40.0,
+                min_breadth_pct=0.0,
                 min_turnover_cr=5.0,
                 auto_trade_enabled=True,
                 max_buys_per_day=5,
@@ -62,7 +62,7 @@ def ensure_portfolio_config(db: Session, account: str = "auto") -> PortfolioConf
                 target_pct=20.0,
                 sl_pct=10.0,
                 trail_pct=None,
-                min_breadth_pct=40.0,
+                min_breadth_pct=0.0,
                 min_turnover_cr=5.0,
                 auto_trade_enabled=(acc == "auto"),
                 max_buys_per_day=3,
@@ -103,7 +103,7 @@ def build_momentum_signals_df(
     trimmed_df: pd.DataFrame,
     metadata_df: pd.DataFrame,
     breadth_pct: float,
-    min_breadth: float = 40.0,
+    min_breadth: float = 0.0,
     min_turnover_cr: float = 5.0,
     min_price: float = 100.0,
     min_volume: int = 100_000,
@@ -112,11 +112,11 @@ def build_momentum_signals_df(
 ) -> pd.DataFrame:
     """
     Computes the EOD 6-Month Momentum Leaderboard on the latest bar of `trimmed_df`:
-      - Market regime gate: breadth_pct > min_breadth
+      - Market regime gate (when min_breadth > 0): breadth_pct > min_breadth
       - Stock filters: Close > 100, Volume > 100k, Close > 50-SMA, 20d Avg Turnover > 5 Cr, valid Mom_6M_%
       - Ranked by Mom_6M_% descending (top `top_n` rows).
     """
-    if trimmed_df.empty or len(trimmed_df) < 127 or breadth_pct <= min_breadth:
+    if trimmed_df.empty or len(trimmed_df) < 127 or (min_breadth > 0 and breadth_pct <= min_breadth):
         return pd.DataFrame()
 
     close_df = trimmed_df["Close"]
@@ -220,7 +220,8 @@ def _persist_single_strategy_scan(
         return existing
 
     breadth_pct, above_cnt, total_cnt = compute_market_breadth(trimmed_df)
-    regime_status = "BULLISH" if breadth_pct > float(cfg.min_breadth_pct) else "BEARISH"
+    min_br = float(cfg.min_breadth_pct)
+    regime_status = "BULLISH" if (min_br <= 0 or breadth_pct > min_br) else "BEARISH"
 
     if strat == "momentum":
         trail_pct = float(cfg.trail_pct or cfg.sl_pct or 20.0)

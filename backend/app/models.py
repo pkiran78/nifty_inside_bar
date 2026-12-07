@@ -26,7 +26,7 @@ class PortfolioConfig(Base):
     target_pct: Mapped[float] = mapped_column(Float, nullable=False, default=20.0)
     sl_pct: Mapped[float] = mapped_column(Float, nullable=False, default=10.0)
     trail_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
-    min_breadth_pct: Mapped[float] = mapped_column(Float, nullable=False, default=40.0)
+    min_breadth_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     min_turnover_cr: Mapped[float] = mapped_column(Float, nullable=False, default=5.0)
     auto_trade_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     max_buys_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=3)

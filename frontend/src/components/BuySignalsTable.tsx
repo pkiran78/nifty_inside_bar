@@ -19,7 +19,7 @@ export function BuySignalsTable({
     return (
       <div className="rounded-2xl border border-rose-500/30 bg-white p-8 text-center dark:bg-obsidian-900">
         <p className="text-sm font-semibold text-rose-500">
-          Market Breadth is &le; 40% (Risk-Off). Zero new buys permitted by strategy rules.
+          Market Breadth is below your configured Risk-Off gate. Zero new buys permitted by strategy rules.
         </p>
       </div>
     );
