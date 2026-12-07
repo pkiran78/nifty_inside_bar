@@ -1,7 +1,7 @@
-# Data Model: Forward-Testing Web Application
+# Data Model: Forward-Testing Web Application (v2 Dual-Strategy Blend)
 
 **Feature Directory**: `specs/001-forward-test-webapp`  
-**ORM**: SQLAlchemy 2.x (`PostgreSQL` in Railway production, `SQLite` in local dev)
+**ORM**: SQLAlchemy 2.x (`Neon PostgreSQL` in Render production, `SQLite` in local dev)
 
 ---
 
@@ -20,8 +20,10 @@ erDiagram
         string account UK
         float initial_capital
         int max_slots
+        string exit_mode
         float target_pct
         float sl_pct
+        float trail_pct
         float min_breadth_pct
         float min_turnover_cr
         bool auto_trade_enabled
@@ -32,7 +34,8 @@ erDiagram
 
     SCAN_RUNS {
         int id PK
-        date bar_date UK
+        string strategy
+        date bar_date
         datetime ran_at
         float breadth_pct
         int above_sma50_count
@@ -101,8 +104,12 @@ erDiagram
         float entry_price
         int qty
         float invested_amount
+        string exit_mode
         float target_price
         float sl_price
+        float trail_pct
+        float peak_price
+        date last_trail_bar_date
         float mom_6m_pct
         date setup_date
         int scan_signal_id FK
@@ -129,51 +136,52 @@ erDiagram
         float breadth_pct
         datetime updated_at
     }
+
+    SCHEMA_META {
+        string key PK
+    }
 ```
 
 ---
 
 ## 2. Table Definitions & Validation Rules
 
-### A. `portfolio_config` (Per Account: `account` ∈ `{"auto", "manual"}`)
-- Two rows auto-seeded on startup (`"auto"` = Automated Bot, `"manual"` = Kiran's Portfolio):
-  - `account`: unique string (`"auto"` | `"manual"`)
-  - `initial_capital`: `500000.0` (`> 0`)
-  - `max_slots`: `10` (`1..50`)
-  - `target_pct`: `20.0` (`> 0`)
-  - `sl_pct`: `10.0` (`> 0` and `< 100`)
-  - `min_breadth_pct`: `40.0` (`0..100`)
-  - `min_turnover_cr`: `5.0` (`>= 0`)
-  - `auto_trade_enabled`: `True` for `"auto"`, `False` for `"manual"`
-  - `max_buys_per_day`: `3` (`1..20`)
-  - `max_gap_up_pct`: `2.0` (`0.0..50.0`)
+### A. `portfolio_config` (`account` ∈ `{"auto", "momentum", "manual"}`)
+Three physical rows seeded on startup via `ensure_portfolio_config`:
 
-### B. `scan_runs`
-- Shared universe scan per `bar_date` (unique index on `bar_date`, re-runs replace child rows atomically inside a DB transaction).
-- `regime_status`: `"BULLISH"` when `breadth_pct > min_breadth_pct` else `"BEARISH"`.
-- `status`: `"COMPLETED"` | `"RUNNING"` | `"FAILED"`.
+| Field | `auto` (Inside Bar ₹5L) | `momentum` (Weekly Momentum ₹5L) | `manual` (Kiran's Manual ₹5L) | Validation |
+|---|---|---|---|---|
+| `initial_capital` | `500000.0` | `500000.0` | `500000.0` | `> 0` |
+| `max_slots` | `10` | `20` | `10` | `1..50` |
+| `exit_mode` | `"fixed"` | `"trailing_sl"` | `"fixed"` | `"fixed"` \| `"trailing_sl"` |
+| `target_pct` | `20.0` | `0.0` | `20.0` | `>= 0` |
+| `sl_pct` | `10.0` | `20.0` | `10.0` | `> 0` and `< 100` |
+| `trail_pct` | `NULL` | `20.0` | `NULL` | nullable `0..100` |
+| `min_breadth_pct` | `0.0` | `0.0` | `0.0` | `0..100` (`<= 0` disables gate) |
+| `min_turnover_cr` | `5.0` | `5.0` | `5.0` | `>= 0` |
+| `auto_trade_enabled` | `True` | `True` | `False` | `bool` |
+| `max_buys_per_day` | `3` | `5` *(4-week stagger)* | `3` | `1..50` |
+| `max_gap_up_pct` | `2.0` | `5.0` | `2.0` | `0.0..50.0` |
+
+### B. `scan_runs` & `scan_signals`
+- **Composite Unique Constraint**: `uq_scan_strategy_date` on `(strategy, bar_date)`, where `strategy` ∈ `{"inside_bar", "momentum"}`.
+- `regime_status`: `"BULLISH"` when `min_breadth_pct <= 0` or `breadth_pct > min_breadth_pct`, else `"BEARISH"`.
+- `scan_signals.target_price`: nullable (`NULL` for Momentum Leaderboard entries, which use `days_to_breakout=0`, `color_pattern="MOM"`, `mother_high=entry_price`, `mother_low=sl_price`, `breakout_pct=0.0`).
 
 ### C. `paper_trades`
-- Scoped by `account` (`"auto"` | `"manual"`).
+- Scoped by `account` ∈ `{"auto", "momentum", "manual"}`. Virtual `"combined"` queries aggregate `account IN ("auto", "momentum")`.
 - **State Machine**: `OPEN` -> `CLOSED`.
-- **Entry Invariants**:
-  - `qty >= 1` (`int`).
-  - `invested_amount = round(entry_price * qty, 2)`.
-  - Unless `allow_regime_override=True`:
-    - `symbol` must not already exist with `status == 'OPEN'` in the **same** `account` (`409 Conflict`).
-    - Active open count in `account` `< config.max_slots`.
-    - `invested_amount <= available_cash` of `account`.
-    - Latest `scan_run.breadth_pct > config.min_breadth_pct` (when scan exists).
-- **Exit Invariants**:
-  - `exit_date >= entry_date` (`process_eod_exits` only evaluates bars strictly `> entry_date`).
-  - `exit_reason` ∈ `{"TARGET", "TARGET_GAP", "SL", "SL_GAP", "MANUAL"}`.
-  - `realized_pnl = round((exit_price * qty) - invested_amount, 2)`.
-  - `return_pct = round((realized_pnl / invested_amount) * 100.0, 2)`.
-  - `hold_days = (exit_date - entry_date).days`.
+- **Exit Modes**:
+  - `"fixed"`: Conservative order `SL_GAP` -> `TARGET_GAP` -> `SL` -> `TARGET` on bars strictly `> entry_date`.
+  - `"trailing_sl"`: Chronological daily evaluation on bars strictly `> (last_trail_bar_date or entry_date)`. Uses prior `peak_price * (1 - trail_pct / 100)` (`TRAIL_SL_GAP` on `Open <= trail_sl`, `TRAIL_SL` on `Low <= trail_sl`), then updates `peak_price = max(peak_price, High)`, `sl_price`, and `last_trail_bar_date`.
+- `exit_reason` ∈ `{"TARGET", "TARGET_GAP", "SL", "SL_GAP", "TRAIL_SL", "TRAIL_SL_GAP", "MANUAL"}`.
+- **Entry Invariants** (unless `allow_regime_override=True`):
+  - Symbol not already `OPEN` in the **same** `account` (`409 Conflict`).
+  - Open count in `account` `< config.max_slots`.
+  - `invested_amount <= available_cash` of `account`.
+  - When `config.min_breadth_pct > 0`, latest `scan_run.breadth_pct > config.min_breadth_pct`.
 
-### D. `equity_snapshots` & Aggregations
-- Composite unique constraint `uq_equity_account_date` on `(account, snapshot_date)`.
-- **Available Cash (`account`)**: `config.initial_capital + sum(closed.realized_pnl) - sum(open.invested_amount)`
-- **MTM Equity (`account`)**: `available_cash + sum(open.qty * live_cmp)`
-- **Suggested Next Slot Allocation (`account`)**: `round(max(0, min(available_cash, mtm_equity / config.max_slots)), 2)`
-- **Monthly (`YYYY-MM`)** & **Yearly (`YYYY`)**: Grouped per `account` across `closed` trades and `equity_snapshots`.
+### D. `equity_snapshots` & `schema_meta`
+- `equity_snapshots`: Composite unique constraint `uq_equity_account_date` on `(account, snapshot_date)`. Combined (`"combined"`) curve merges `"auto"` and `"momentum"` by forward-filling latest known snapshot on union of dates.
+- **Dynamic Slot Sizing**: `round(max(0, min(available_cash, mtm_equity / max_slots)), 2)`.
+- `schema_meta`: Records one-time data migrations (e.g. `breadth_gate_off_v1` for updating legacy `40.0 -> 0.0` defaults once without overriding future user config edits).

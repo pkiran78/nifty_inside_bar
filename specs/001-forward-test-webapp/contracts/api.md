@@ -1,172 +1,82 @@
-# REST API Contract: Nifty 500 Inside Bar Forward-Test Backend
+# REST API Contract: Nifty 500 Dual-Strategy Forward-Test Backend
 
-**Base URL**: `/api`  
-**Auth (Write Endpoints Only)**: `Authorization: Bearer <token>` (from `POST /api/auth/login`) **or** `X-Write-Key: <APP_WRITE_KEY>` *(for automated cron triggers; returns `401 Unauthorized` if missing/invalid when auth is configured)*.
+**Base URL**: `/api` (plus root `GET /`)  
+**Auth (Write Endpoints Only)**: `Authorization: Bearer <token>` (from `POST /api/auth/login`) **or** `X-Write-Key: <APP_WRITE_KEY>` *(returns `401 Unauthorized` fail-closed when auth fails or is unconfigured)*.
 
 ---
 
-## 1. Health & Auth
+## 1. System Health & Auth
+
+### `GET /`
+Returns root metadata (`{"service": "nifty-inside-bar-api", "status": "ok", "health": "/api/health"}`) so Render root probes return `200 OK`.
 
 ### `GET /api/health`
-Returns service health, DB connectivity, and latest scan date.
-```json
-{
-  "status": "ok",
-  "database": "connected",
-  "latest_scan_date": "2026-12-04",
-  "scheduler_enabled": true
-}
-```
+Returns `{ "status": "ok", "database": "connected", "latest_scan_date": "2026-12-04", "scheduler_enabled": false }`.
 
 ### `POST /api/auth/login` & `GET /api/auth/status`
-Validates `{ "username": "...", "password": "..." }` against `AUTH_USERNAME` / `AUTH_PASSWORD` and returns `{ "access_token": "...", "token_type": "bearer", "username": "...", "expires_at": ... }`.
+Validates `{ "username": "...", "password": "..." }` against `AUTH_USERNAME` / `AUTH_PASSWORD` and issues a 7-day HMAC-SHA256 Bearer token.
 
 ---
 
-## 2. Screener & Quotes
+## 2. Screeners & Async Background Scans
 
 ### `GET /api/screener/latest`
-Returns the latest persisted `ScanRun`, ranked `buy_signals`, ranked `watchlist`, and live dynamic `suggested_qty` & `already_held` flags scoped to `?account=manual|auto` (default `manual` so Screener `Paper Buy` checks Kiran's Portfolio).
-- Query params: `include_live_quotes: bool = true`, `account: str = "manual"` (`auto` | `manual`)
-
-```json
-{
-  "scan": {
-    "id": 12,
-    "bar_date": "2026-12-04",
-    "ran_at": "2026-12-05T10:35:42Z",
-    "breadth_pct": 55.0,
-    "above_sma50_count": 187,
-    "total_valid_count": 340,
-    "regime_status": "BULLISH",
-    "buy_count": 8,
-    "watchlist_count": 27,
-    "status": "COMPLETED"
-  },
-  "slot_allocation": 50000.0,
-  "buy_signals": [
-    {
-      "id": 101,
-      "rank": 1,
-      "symbol": "LAURUSLABS",
-      "company_name": "Laurus Labs Ltd.",
-      "industry": "Healthcare",
-      "setup_date": "2026-12-03",
-      "days_to_breakout": 1,
-      "color_pattern": "G-R-G",
-      "entry_price": 2592.0,
-      "live_cmp": 2592.0,
-      "target_price": 3110.4,
-      "sl_price": 2332.8,
-      "suggested_qty": 19,
-      "mom_6m_pct": 85.9,
-      "avg_turnover_cr": 627.23,
-      "dist_above_sma50_pct": 16.77,
-      "already_held": false
-    }
-  ],
-  "watchlist": [
-    {
-      "id": 201,
-      "rank": 1,
-      "symbol": "WELSPUNLIV",
-      "company_name": "Welspun Living Ltd.",
-      "setup_date": "2026-12-02",
-      "days_left": 1,
-      "last_close": 283.9,
-      "live_cmp": 283.9,
-      "trigger_above": 293.15,
-      "pct_to_trigger_pct": 3.26,
-      "invalidation_below": 277.5,
-      "mom_6m_pct": 95.03,
-      "avg_turnover_cr": 163.58,
-      "dist_above_sma50_pct": 17.28,
-      "compression_ratio": 0.68
-    }
-  ]
-}
-```
+- Query params:
+  - `include_live_quotes: bool = true`
+  - `strategy: "inside_bar" | "momentum" = "inside_bar"`
+  - `account?: "auto" | "momentum" | "manual"` *(defaults to `"momentum"` when `strategy="momentum"`, else `"manual"`)*
+- Returns latest `ScanRun` for that `strategy`, current `slot_allocation`, `min_breadth_pct`, ranked `buy_signals` (`target_price` is `null` for `momentum`), and `watchlist` (for `inside_bar`).
 
 ### `GET /api/screener/history`
-Returns recent scan runs (`limit=30`) for Regime/Breadth audit trail.
+- Query params: `strategy: "inside_bar" | "momentum" = "inside_bar"`, `limit: int = 30` (`1..250`).
 
 ### `POST /api/scan/run` *(Auth Required)*
-Triggers a fresh EOD Nifty 500 download & scan, saves `ScanRun` + child signals/watchlist, runs EOD exit checks on open positions, and records today's `EquitySnapshot`.
-- Request body: `{ "force": false, "period": "2y" }`
-- Response (`200` or `202`): Latest `ScanRun` summary.
+- Request body (`ScanRunRequest`):
+  `{ "force": false, "period": "1y", "use_cache": false, "strategy": "all" }` (`strategy`: `"inside_bar" | "momentum" | "all"`, `period`: `"6mo" | "1y" | "2y" | "5y" | "10y"`).
+- Synchronously runs scan(s), processes EOD exits for `"auto"` & `"momentum"`, records equity snapshots for `"auto"`, `"momentum"`, & `"manual"`, and returns primary `ScanRunOut`.
+
+### `POST /api/scan/start` *(Auth Required)* & `GET /api/scan/status`
+- Non-blocking background scan endpoints designed for Render Free Tier (`~100s` proxy timeout avoidance).
+- `POST /api/scan/start` accepts `ScanRunRequest` (`default period="1y", strategy="all"`), deduplicates concurrent runs via `_SCAN_LOCK`, and returns `ScanStatusResponse`:
+  `{ "running": true, "status": "RUNNING", "started_at": "...", "finished_at": null, "bar_date": null, "error": null }`.
+- `GET /api/scan/status` returns current/last `ScanStatusResponse` (`status`: `"IDLE" | "RUNNING" | "COMPLETED" | "FAILED"`).
 
 ---
 
-## 3. Portfolio & Paper Trades
+## 3. Portfolios, Auto-Buy & Paper Trades
 
 ### `GET /api/dashboard`
-- Query param: `account: str = "auto"` (`auto` | `manual`)
-Returns full executive summary for the requested account (`PortfolioConfig`, Cash, Deployed Cost, Realized P&L, Unrealized P&L, MTM Equity, Cumulative Return %, Active Slots Used/Max, Next Trade Allocation, Win Rate %, Latest Scan summary).
+- Query param: `account: "auto" | "momentum" | "manual" | "combined" = "auto"`.
+- For `"combined"`, aggregates `"auto"` + `"momentum"` (`initial_capital = 1000000.0`, `max_slots = 30`, weighted `win_rate_pct`).
 
-### `GET /api/trades`
-- Query params: `account` (`auto` | `manual`), `status` (`OPEN` | `CLOSED` | `ALL`), `year` (`int`), `month` (`YYYY-MM`), `symbol` (`str`).
-- Returns trades list; `OPEN` trades include live `live_cmp`, `current_value`, `unrealized_pnl`, `unrealized_pct`, `dist_to_target_pct`, `dist_to_sl_pct`, and `action_alert` (`TARGET HIT` | `SL HIT` | `HOLD`).
+### `GET /api/trades` & `GET /api/trades/export.csv`
+- Query params: `account: "auto" | "momentum" | "manual" | "combined" = "auto"`, `status` (`OPEN` | `CLOSED` | `ALL`), `year`, `month` (`YYYY-MM`), `symbol`.
+- `OPEN` trades include live `live_cmp`, `current_value`, `unrealized_pnl`, `unrealized_pct`, `live_peak_price`, `live_trail_sl`, `dist_to_target_pct` (`null` for `trailing_sl`), `dist_to_sl_pct`, and `action_alert` (`TARGET HIT` | `SL HIT` | `TRAIL SL HIT` | `HOLD`).
 
 ### `POST /api/trades/buy` *(Auth Required)*
-Opens a new paper position in `account` (`"auto"` or `"manual"`).
-```json
-{
-  "account": "manual",
-  "symbol": "LAURUSLABS",
-  "entry_date": "2026-12-04",
-  "entry_price": 2592.0,
-  "qty": 19,
-  "scan_signal_id": 101,
-  "notes": "Rank #1 breakout",
-  "allow_regime_override": false
-}
-```
-- Validation rules (unless `allow_regime_override=true`):
-  - Symbol not already `OPEN` (`409 Conflict`)
-  - Open trades `< max_slots` (`400 Bad Request`)
-  - `entry_price * qty <= available_cash` (`400 Bad Request`)
-  - Latest regime is `BULLISH` (`400 Bad Request`)
+- Request (`PaperTradeBuyRequest`): `account: "auto" | "momentum" | "manual"`, `symbol`, `entry_date`, `entry_price`, `qty`, optional `exit_mode`, `target_price`, `sl_price`, `trail_pct`, `scan_signal_id`, `notes`, `allow_regime_override`.
 
-### `POST /api/trades/{trade_id}/close` *(Auth Required)*
-Manually closes an open paper trade.
-```json
-{
-  "exit_date": "2026-12-18",
-  "exit_price": 3110.4,
-  "exit_reason": "TARGET",
-  "notes": "Booked +20% target"
-}
-```
-
-### `DELETE /api/trades/{trade_id}` *(Auth Required)*
-Deletes an erroneous trade entry (audit/cleanup).
+### `POST /api/trades/{trade_id}/close` *(Auth Required)* & `DELETE /api/trades/{trade_id}` *(Auth Required)*
+- Closes (`exit_reason`: `"TARGET" | "TARGET_GAP" | "SL" | "SL_GAP" | "TRAIL_SL" | "TRAIL_SL_GAP" | "MANUAL"`) or deletes a trade and updates the account's `EquitySnapshot`.
 
 ### `POST /api/trades/process-eod-exits` *(Auth Required)*
-Query param: `account: str = "auto"` (`auto` | `manual`). Evaluates `OPEN` trades in that account against OHLC daily bars strictly `> entry_date` using conservative priority (`SL_GAP` -> `TARGET_GAP` -> `SL` -> `TARGET`) and closes hit positions.
+- Query param: `account: "auto" | "momentum" | "manual" = "auto"`.
+- Evaluates `"fixed"` or `"trailing_sl"` EOD OHLC bars strictly after entry / `last_trail_bar_date`.
 
 ### `POST /api/trades/auto-buy` *(Auth Required)*
-Runs automatically at `09:25 AM IST` (`03:55 UTC`) Mon–Fri (or manually via `?ignore_disabled=true`). Reads yesterday's `ScanRun` signals ordered by `Rank`, checks `BULLISH` regime (`> 40%`), fetches today's live morning `Open` (skipping NSE holidays), filters `Gap <= max_gap_up_pct` (`+2.0%`), and buys up to `max_buys_per_day` (`3`) new positions into `account="auto"`.
+- Query params: `account: "auto" | "momentum" = "auto"`, `ignore_disabled: bool = false`.
+- `"auto"`: buys Mon–Fri up to `max_buys_per_day` (`3`) from latest `inside_bar` scan where `Gap <= +2.0%`.
+- `"momentum"`: scheduled `ignore_disabled=false` runs **Mondays only** (`weekday() == 0`), buys up to `max_buys_per_day` (`5`) from latest `momentum` scan where `Gap <= +5.0%`, preventing same-day rebuy.
 
 ### `GET /api/portfolio/config` & `PATCH /api/portfolio/config` *(PATCH Auth Required)*
-Query param: `account: str = "auto"` (`auto` | `manual`). Reads or updates `initial_capital`, `max_slots`, `target_pct`, `sl_pct`, `min_breadth_pct`, `min_turnover_cr`, `auto_trade_enabled`, `max_buys_per_day`, and `max_gap_up_pct`.
+- Query param: `account: "auto" | "momentum" | "manual" = "auto"`.
+- Configures `initial_capital`, `max_slots` (`1..50`), `exit_mode`, `target_pct`, `sl_pct`, `trail_pct`, `min_breadth_pct`, `min_turnover_cr`, `auto_trade_enabled`, `max_buys_per_day` (`1..50`), `max_gap_up_pct`.
 
 ---
 
-## 4. Analytics (MoM, YoY, Equity Curve — All support `?account=auto|manual`)
+## 4. Analytics (`account` ∈ `{"auto", "momentum", "manual", "combined"}`)
 
-### `GET /api/analytics/summary`
-Returns overall forward-test KPIs alongside the 10-year historical benchmark reference (`29.81%` CAGR, `49.66%` WR, `-24.75%` Max DD, `590` closed trades).
-
-### `GET /api/analytics/monthly`
-Returns **Month-by-Month (`YYYY-MM`)** performance rows:
-`[{ "month": "2026-12", "closed_trades": 4, "wins": 3, "losses": 1, "win_rate_pct": 75.0, "avg_return_pct": 12.5, "realized_pnl": 25000.0, "monthly_return_pct": 5.0 }]`
-
-### `GET /api/analytics/yearly`
-Returns **Year-on-Year (`YYYY`)** performance rows:
-`[{ "year": 2026, "closed_trades": 4, "wins": 3, "losses": 1, "win_rate_pct": 75.0, "avg_return_pct": 12.5, "realized_pnl": 25000.0, "annual_return_pct": 5.0, "max_drawdown_pct": -3.2 }]`
-
-### `GET /api/analytics/equity-curve`
-Returns chronological `EquitySnapshot` points (`date`, `total_equity`, `cash`, `holdings_value`, `drawdown_pct`, `open_positions_count`, `breadth_pct`).
-
-### `GET /api/trades/export.csv`
-Streams Closed Trades (or filtered Open/All trades) as downloadable CSV.
+- `GET /api/analytics/summary`: Returns live forward-test KPIs + `benchmark_10y` holding the **15-year NSE Bhavcopy benchmark** for the selected account (`auto`: `20.17%` CAGR / `-26.27%` DD; `momentum`: `22.10%` CAGR / `-32.10%` DD; `combined`: `21.19%` CAGR / `-27.20%` DD).
+- `GET /api/analytics/monthly`: Chronological `YYYY-MM` rollups.
+- `GET /api/analytics/yearly`: Chronological `YYYY` rollups with intra-year Max DD %.
+- `GET /api/analytics/equity-curve`: Daily `EquitySnapshot` series (union forward-fill for `"combined"`).

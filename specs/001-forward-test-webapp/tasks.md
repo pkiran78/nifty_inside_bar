@@ -144,6 +144,18 @@
 
 ---
 
+## Phase 9: v2 Dual-Strategy ₹10L Blend, Staggered Momentum, Render Async Scan & Breadth Gate OFF
+
+- [x] T042 [US1/US2] Add `strategy` (`inside_bar` | `momentum`), `uq_scan_strategy_date`, `exit_mode`, `trail_pct`, `peak_price`, `last_trail_bar_date`, nullable `target_price`, and one-time v1->v2 table rebuild in `backend/app/models.py`, `backend/app/database.py`, and `backend/app/schemas.py`
+- [x] T043 [US1] Add Top-40 `build_momentum_signals_df` and `execute_all_scans` in `backend/app/services/scanner_service.py` with separate Inside Bar & Momentum sub-views in `frontend/src/pages/ScreenerPage.tsx` and `frontend/src/App.tsx`
+- [x] T044 [US2] Implement `evaluate_trailing_bar_exit`, chronological `last_trail_bar_date` ratcheting (`TRAIL_SL` / `TRAIL_SL_GAP`), Monday-only Momentum auto-buy (`max_buys_per_day = 5`, `max_gap_up_pct = 5.0%`), same-day rebuy prevention, and `"combined"` (`₹10L`) aggregation in `backend/app/services/portfolio_service.py`, `backend/app/routers/portfolio.py`, `backend/app/routers/trades.py`, `backend/app/main.py`, and `frontend/src/pages/PortfolioPage.tsx`
+- [x] T045 [US3] Update `BENCHMARKS_15Y` (15-year NSE Bhavcopy Dynamic Top-500, `21.19%` Blend / `22.10%` Momentum / `20.17%` Inside Bar) and `"combined"` MoM/YoY/Equity/CSV analytics in `backend/app/services/analytics_service.py`, `backend/app/routers/analytics.py`, `frontend/src/pages/AnalyticsPage.tsx`, and `frontend/src/pages/RulesPage.tsx`
+- [x] T046 [US1] Optimize cloud EOD scan (`scan_period = "1y"`, `chunk_size = 100`), add `GET /` root check, add non-blocking `POST /api/scan/start` + `GET /api/scan/status` polling, and update `.github/workflows/daily_webapp_scan.yml` to run both `auto` & `momentum` mornings and async scan + polling EOD
+- [x] T047 [US1/US2] Set default `min_breadth_pct = 0.0` (stock `> 50-SMA` natural trend filter) with idempotent `schema_meta` (`breadth_gate_off_v1`) one-time DB migration in `backend/app/database.py`, `backend/app/services/scanner_service.py`, `backend/app/services/portfolio_service.py`, and UI components
+- [x] T048 [All] Add comprehensive v2 test suite (`backend/tests/test_dual_strategy.py`), run `pytest backend/tests -v` (`20 passed`), and verify `tsc -b && vite build`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase & Story Order
@@ -161,4 +173,5 @@
 
 ### Suggested MVP Scope
 - **MVP = Phase 1 + Phase 2 + Phase 3 (`T001`–`T020`, `20` tasks)**: Delivers live Market Regime + Daily Ranked Buy Signals + Watchlist hosted on Railway + Vercel with Postgres persistence and automated `4:05 PM IST` scans.
-- **Full v1 = Phase 1–8 (`41` tasks total)**: Adds automated `9:25 AM` Open auto-buy, isolated `Kiran's Portfolio` manual ledger, Month-by-Month / Year-on-Year charts, Black & Orange theme toggle, and fail-closed Username + Password Bearer login.
+- **Full v1 = Phase 1–8 (`41` tasks total)**: Automated `9:25 AM` Open auto-buy, isolated `Kiran's Portfolio` manual ledger, MoM/YoY charts, Black & Orange theme, and Bearer login.
+- **Full v2 (Current Deployed) = Phase 1–9 (`48` tasks total)**: Adds `₹10L` 50/50 Dual-Strategy Blend (`Inside Bar ₹5L` + staggered `Weekly Momentum ₹5L` w/ `20%` Trailing SL), `Combined ₹10L` views, `1y` async background scans, `min_breadth_pct = 0.0` one-time migration, and `20` passing tests.
